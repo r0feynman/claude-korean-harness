@@ -1,0 +1,13 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      { "hooks": [ { "type": "command", "command": "/usr/bin/perl \"${CLAUDE_PLUGIN_ROOT}/hooks/context-steward.pl\" prompt", "timeout": 5 } ] }
+    ],
+    "PreCompact": [
+      { "hooks": [ { "type": "command", "command": "/usr/bin/perl \"${CLAUDE_PLUGIN_ROOT}/hooks/context-steward.pl\" precompact", "timeout": 5 } ] }
+    ],
+    "SessionStart": [
+      { "hooks": [ { "type": "command", "command": "/usr/bin/perl \"${CLAUDE_PLUGIN_ROOT}/hooks/context-steward.pl\" session", "timeout": 10 } ] }
+    ]
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "name": "context-steward",
+  "version": "0.1.0",
+  "description": "컨텍스트가 50%를 넘으면 작업 단계가 끝난 지점에서 작업 일지를 남기고 압축이나 새 세션을 권합니다. 압축할 때 남길 내용을 지정하고, 압축 뒤에는 작업 일지를 다시 읽게 합니다.",
+  "author": { "name": "r0feynman", "url": "https://github.com/r0feynman" },
+  "repository": "https://github.com/r0feynman/claude-korean-harness",
+  "license": "MIT",
+  "keywords": ["context", "compaction", "worklog", "hooks", "korean"]
+}

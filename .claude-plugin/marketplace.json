@@ -5,7 +5,7 @@
   },
   "metadata": {
     "description": "Claude Code를 한국어 사용자에게 맞추는 하네스 모음",
-    "version": "0.1.0"
+    "version": "0.2.0"
   },
   "plugins": [
     {
@@ -17,6 +17,11 @@
       "name": "projects-workspace",
       "source": "./plugins/projects-workspace",
       "description": "작업 폴더의 새 작업을 Projects/<이름>/ 폴더로 모으고 바깥 쓰기를 막는 훅"
+    },
+    {
+      "name": "context-steward",
+      "source": "./plugins/context-steward",
+      "description": "컨텍스트 50%부터 작업 단계가 끝난 지점에서 압축이나 새 세션을 권하고, 작업 일지로 맥락을 이어 주는 훅"
     }
   ]
 }
