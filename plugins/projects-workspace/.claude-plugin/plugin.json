@@ -1,0 +1,12 @@
+{
+  "name": "projects-workspace",
+  "version": "0.1.0",
+  "description": "켜 둔 작업 폴더에서 새 작업을 Projects/<kebab-case-name>/ 폴더에 따로 만들게 하고, 그 바깥에 파일을 쓰는 것을 막습니다.",
+  "author": {
+    "name": "r0feynman",
+    "url": "https://github.com/r0feynman"
+  },
+  "repository": "https://github.com/r0feynman/claude-korean-harness",
+  "license": "MIT",
+  "keywords": ["workspace", "projects", "hooks", "korean"]
+}
