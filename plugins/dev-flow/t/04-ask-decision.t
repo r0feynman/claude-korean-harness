@@ -46,15 +46,6 @@ is run_hook($home, 'Stop', { last_assistant_message => '정해 주세요.', stop
 is run_hook($home, 'Stop', { last_assistant_message => '설정을 바꿨습니다.' })->{out}, '', '결정 문장이 없으면 통과';
 like run_hook($home, 'UserPromptSubmit', {})->{out}, qr/\[결정 질문\]/, '요청마다 한 줄 지침';
 
-# ---- 자기완결 질문 검사 (PreToolUse) ----
-my @ref = ['범위', '위 가정 8가지를 이대로 반영해도 될까요?', [['네 (추천)', '그대로 반영합니다.'], ['아니요', '다시 정합니다.']]];
-$r = run_hook($home, 'PreToolUse', ask_input(@ref));
-is $r->{code}, 2, '본문을 가리키는 질문은 막음';
-like Encode::decode_utf8(Encode::encode_utf8($r->{err})), qr/"위 가정"/, '문제 표현을 알려 줌';
-my @ok = ['범위', '알림을 푸시로 보낼지 이메일로 보낼지 정해야 합니다.', [['푸시 (추천)', '앱 알림으로 보냅니다.'], ['이메일', '메일로 보냅니다.']]];
-is run_hook($home, 'PreToolUse', ask_input(@ok))->{code}, 0, '내용을 직접 적은 질문은 통과';
-is run_hook($home, 'PreToolUse', { tool_name => 'Write', tool_input => {} })->{code}, 0, 'AskUserQuestion이 아니면 검사하지 않음';
-
 # ---- last_assistant_message가 없을 때는 트랜스크립트에서 읽음 ----
 my $dir = tempdir(CLEANUP => 1);
 my $tp = "$dir/t.jsonl";

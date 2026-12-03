@@ -79,7 +79,12 @@ sub on_post_tool_use {
     my ($self, $ctx, $state) = @_;
     if ($ctx->tool_name eq 'Bash') {
         my ($act, $arg) = parse_signal($ctx->bash_command);
-        return undef unless defined $act && !COMMON_SIGNALS->{$act};
+        return undef unless defined $act;
+        if ($act eq 'requirement') {    # 흐름을 막 시작했으면 이해 확인 단계 안내를 바로 줍니다.
+            my $text = $self->current($state)->guidance($ctx, $state);
+            return $text ? $self->result->add_context($text) : undef;
+        }
+        return undef if COMMON_SIGNALS->{$act};
         return $self->current($state)->signal($ctx, $state, $self, $act, $arg);
     }
     return undef unless $ctx->tool_name eq 'AskUserQuestion';
