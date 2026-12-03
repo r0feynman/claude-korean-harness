@@ -11,6 +11,7 @@ sub new {
 
 sub event      { $_[0]{event} }
 sub input      { $_[0]{in} }
+sub get        { $_[0]{in}{ $_[1] } }    # 전용 메서드가 없는 입력 값 (예: delta, message_id, final, trigger)
 sub prompt_id  { $_[0]{in}{prompt_id} }
 sub prompt     { $_[0]{in}{prompt} // '' }
 sub tool_name  { $_[0]{in}{tool_name} // '' }

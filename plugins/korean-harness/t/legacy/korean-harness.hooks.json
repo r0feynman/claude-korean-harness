@@ -1,0 +1,38 @@
+{
+  "hooks": {
+    "MessageDisplay": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/bin/perl \"${CLAUDE_PLUGIN_ROOT}/hooks/korean-display-filter.pl\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/bin/perl \"${CLAUDE_PLUGIN_ROOT}/hooks/korean-reply-check.pl\"",
+            "timeout": 10,
+            "statusMessage": "답변 언어 확인 중"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/concise-reminder.sh\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

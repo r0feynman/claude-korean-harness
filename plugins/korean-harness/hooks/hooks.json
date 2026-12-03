@@ -1,38 +1,32 @@
 {
+  "description": "korean-harness: 모든 훅 이벤트가 bin/harness 하나를 부르고, etc/modules.conf에 등록된 모듈이 일을 나누어 맡습니다.",
   "hooks": {
     "MessageDisplay": [
+      { "hooks": [ { "type": "command", "command": "/usr/bin/perl \"${CLAUDE_PLUGIN_ROOT}/bin/harness\" MessageDisplay", "timeout": 5 } ] }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [ { "type": "command", "command": "/usr/bin/perl \"${CLAUDE_PLUGIN_ROOT}/bin/harness\" UserPromptSubmit", "timeout": 5 } ] }
+    ],
+    "PreToolUse": [
       {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "/usr/bin/perl \"${CLAUDE_PLUGIN_ROOT}/hooks/korean-display-filter.pl\"",
-            "timeout": 5
-          }
-        ]
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash|Agent|Task|EnterWorktree|AskUserQuestion",
+        "hooks": [ { "type": "command", "command": "/usr/bin/perl \"${CLAUDE_PLUGIN_ROOT}/bin/harness\" PreToolUse", "timeout": 10 } ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "AskUserQuestion|Bash",
+        "hooks": [ { "type": "command", "command": "/usr/bin/perl \"${CLAUDE_PLUGIN_ROOT}/bin/harness\" PostToolUse", "timeout": 5 } ]
       }
     ],
     "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "/usr/bin/perl \"${CLAUDE_PLUGIN_ROOT}/hooks/korean-reply-check.pl\"",
-            "timeout": 10,
-            "statusMessage": "답변 언어 확인 중"
-          }
-        ]
-      }
+      { "hooks": [ { "type": "command", "command": "/usr/bin/perl \"${CLAUDE_PLUGIN_ROOT}/bin/harness\" Stop", "timeout": 10, "statusMessage": "답변 확인 중" } ] }
     ],
-    "UserPromptSubmit": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/concise-reminder.sh\"",
-            "timeout": 5
-          }
-        ]
-      }
+    "PreCompact": [
+      { "hooks": [ { "type": "command", "command": "/usr/bin/perl \"${CLAUDE_PLUGIN_ROOT}/bin/harness\" PreCompact", "timeout": 5 } ] }
+    ],
+    "SessionStart": [
+      { "hooks": [ { "type": "command", "command": "/usr/bin/perl \"${CLAUDE_PLUGIN_ROOT}/bin/harness\" SessionStart", "timeout": 10 } ] }
     ]
   }
 }

@@ -7,21 +7,29 @@ use utf8;
 use JSON::PP;
 use Encode qw(encode_utf8);
 
-sub new { bless { contexts => [], blocks => [] }, shift }
+sub new { bless { contexts => [], blocks => [], messages => [], display => undef }, shift }
 
 # Claude에게 덧붙일 안내문입니다.
 sub add_context { my ($s, $t) = @_; push @{ $s->{contexts} }, $t if defined $t && length $t; $s }
 # 도구 실행이나 답변 종료를 막는 이유입니다.
 sub block       { my ($s, $t) = @_; push @{ $s->{blocks} }, $t if defined $t && length $t; $s }
+# 사용자 화면에 짧게 보여 줄 상태 문구입니다 (Stop의 systemMessage).
+sub system_message { my ($s, $t) = @_; push @{ $s->{messages} }, $t if defined $t && length $t; $s }
+# 화면에 표시할 내용을 바꿉니다 (MessageDisplay의 displayContent). 여러 모듈이 바꾸면 마지막 값을 씁니다.
+sub display     { my ($s, $t) = @_; $s->{display} = $t if defined $t; $s }
 
 sub contexts   { @{ $_[0]{contexts} } }
 sub blocks     { @{ $_[0]{blocks} } }
+sub messages   { @{ $_[0]{messages} } }
+sub display_content { $_[0]{display} }
 sub is_blocked { scalar @{ $_[0]{blocks} } }
 
 sub merge {
     my ($self, $other) = @_;
     push @{ $self->{contexts} }, $other->contexts;
     push @{ $self->{blocks} },   $other->blocks;
+    push @{ $self->{messages} }, $other->messages;
+    $self->{display} = $other->display_content if defined $other->display_content;
     return $self;
 }
 
@@ -45,7 +53,16 @@ sub emit {
         return 0;
     }
     if ($event eq 'Stop' || $event eq 'SubagentStop') {
-        print {$out} $json->encode({ decision => 'block', reason => $why }), "\n" if length $why;
+        return 0 unless length $why;
+        my %o = (decision => 'block', reason => $why);
+        $o{systemMessage} = join ' ', $self->messages if $self->messages;
+        print {$out} $json->encode(\%o), "\n";
+        return 0;
+    }
+    if ($event eq 'MessageDisplay') {
+        my $d = $self->display_content;
+        print {$out} $json->encode({ hookSpecificOutput => { hookEventName => 'MessageDisplay', displayContent => $d } }), "\n"
+            if defined $d;
         return 0;
     }
     # UserPromptSubmit, SessionStart: 표준 출력이 그대로 컨텍스트에 들어갑니다.
