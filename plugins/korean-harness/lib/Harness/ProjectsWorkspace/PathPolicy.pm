@@ -29,10 +29,10 @@ sub norm {
     my $ROOT = $self->{root};
     my $VARS = $self->{vars};
     return undef unless defined $p && length $p;
-    # 주의: 기존 project-guard.pl을 그대로 옮긴 줄입니다. 문자 클래스 안의 `$]`가 펄 버전 변수로 바뀌어
-    # 정규식이 깨지므로, 기준 폴더 없이(해석할 수 없는 cd 뒤) 이 줄에 오면 오류로 끝납니다.
-    # 기존 훅도 이때 오류(종료 코드 255)로 끝나 차단하지 않았습니다. 고치면 차단 결과가 바뀌므로 그대로 둡니다.
-    return undef if !defined $base && $p !~ m{^[/~$]};
+    # 기준 폴더를 모르면(해석할 수 없는 cd 뒤) 상대 경로는 판단하지 않고, /, ~, $로 시작하는 경로만 검사합니다.
+    # 옛 project-guard.pl은 `$`를 이스케이프하지 않아 `$]`가 펄 버전 변수로 바뀌는 바람에 이 줄에서 오류로 끝났고,
+    # 그 결과 해석할 수 없는 cd가 들어간 명령은 아무것도 막지 못했습니다.
+    return undef if !defined $base && $p !~ m{^[/~\$]};
     $p =~ s/^~(?=\/|$)/$ENV{HOME}/;
     $p =~ s/\$\{?HOME\}?/$ENV{HOME}/g;
     $p =~ s/\$\{?CLAUDE_PROJECT_DIR\}?/$ROOT/g;
