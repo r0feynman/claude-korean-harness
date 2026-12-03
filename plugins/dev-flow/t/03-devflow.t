@@ -25,6 +25,10 @@ is $r->{code}, 2, '분류 전 첫 수정은 막음';
 like $r->{err}, qr/dev-flow task/, '막을 때 분류 방법을 알려 줌';
 is run_hook($home, 'PreToolUse', { %$write, prompt_id => undef })->{code}, 0, 'prompt_id를 모르면 막지 않음';
 is run_hook($home, 'PreToolUse', { %$write, agent_id => 'a1' })->{code}, 0, '하위 에이전트는 막지 않음';
+is run_hook($home, 'PreToolUse', { tool_name => 'Agent', tool_input => { subagent_type => $_ }, prompt_id => 'p1' })->{code}, 0, "읽기 전용 에이전트는 분류 전에도 통과: $_"
+    for qw(web-fetch Explore Plan claude-code-guide);
+is run_hook($home, 'PreToolUse', { tool_name => 'Agent', tool_input => { subagent_type => 'general-purpose' }, prompt_id => 'p1' })->{code}, 2, '파일을 바꿀 수 있는 에이전트는 분류 전에 막음';
+is run_hook($home, 'PreToolUse', { tool_name => 'Agent', tool_input => {}, prompt_id => 'p1' })->{code}, 2, '종류를 모르는 에이전트도 막음';
 
 # 단순 작업 신호 -> 같은 요청에서는 통과, 다음 요청에서는 다시 분류
 is run_hook($home, 'PreToolUse', { tool_name => 'Bash', tool_input => { command => ': dev-flow task' }, prompt_id => 'p1' })->{code}, 0, 'task 신호 통과';

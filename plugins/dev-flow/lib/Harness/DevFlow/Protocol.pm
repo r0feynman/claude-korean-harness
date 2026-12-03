@@ -24,10 +24,15 @@ use constant {
 
 # 상태를 바꾸지 않는 도구는 막지 않습니다. 여기 있는 도구와, 읽기 전용이 아닌 Bash만 "바꾸는 도구"입니다.
 my %MUTATING = map { $_ => 1 } qw(Write Edit MultiEdit NotebookEdit Agent Task EnterWorktree);
+# 파일을 바꾸지 못하는 에이전트입니다. 조사와 탐색은 어느 단계에서든 허용합니다.
+my %READ_ONLY_AGENT = map { $_ => 1 } qw(web-fetch Explore Plan claude-code-guide);
 
 sub is_mutating_tool {
     my ($ctx, $bash) = @_;
     my $t = $ctx->tool_name;
+    if ($t eq 'Agent' || $t eq 'Task') {
+        return $READ_ONLY_AGENT{ $ctx->tool_input->{subagent_type} // '' } ? 0 : 1;
+    }
     return 1 if $MUTATING{$t};
     return !$bash->is_read_only($ctx->bash_command) if $t eq 'Bash';
     return 0;
