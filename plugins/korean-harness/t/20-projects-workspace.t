@@ -224,22 +224,27 @@ my $off = abs_path(tempdir(CLEANUP => 1));    # 표시 파일이 없는 폴더
     $tool->('경로 없음', 'Write', {}, 0);
     $tool->('읽기 도구', 'Read', { file_path => "$ws/notes.md" }, 0);
 }
-# 해석할 수 없는 cd 뒤의 경로 검사: 기존 스크립트는 정규식 오류로 종료 코드 255(차단 아님)로 끝납니다.
-# 새 모듈은 같은 오류를 Kernel이 잡아 기록하고 종료 코드 0(차단 아님)으로 끝납니다. 차단하지 않는다는 결과는 같습니다.
+# 해석할 수 없는 cd 뒤의 경로 검사 (옛 스크립트의 버그를 고친 부분이라 옛 스크립트와 비교하지 않습니다)
+# 옛 스크립트는 정규식 오류로 끝나 이런 명령을 하나도 막지 못했습니다(종료 코드 255).
+# 새 모듈은 기준 폴더를 모르는 상대 경로만 판단을 보류하고, 절대 경로와 앞부분에서 찾은 위반은 막습니다.
 {
     local $ENV{CLAUDE_PROJECT_DIR} = $ws;
-    for my $command ('cd "$(mktemp -d)" && touch a', 'touch a.txt; cd $(pwd)/x && touch b') {
+    my $check = sub {
+        my ($command, $code, $why) = @_;
         my $in = { session_id => 'test-session', tool_name => 'Bash', tool_input => { command => $command }, cwd => $ws };
-        my $old = run_legacy([$^X, $GUARD], $in);
+        is run_legacy([$^X, $GUARD], $in)->{code}, 255, "옛 스크립트는 오류로 끝남: $command";
         my $new = run_hook($home, 'PreToolUse', $in, $plugin);
-        is $old->{code}, 255, "기존: 해석 불가 cd 뒤 오류로 끝남 ($command)";
-        like $old->{err}, qr/Unmatched \[ in regex/, '기존: 정규식 오류 문구';
-        is $new->{code}, 0, "새 모듈: 차단하지 않음 ($command)";
-        is $new->{err}, '', '새 모듈: 오류 출력 없음';
-    }
-    open my $lh, '<:raw', "$home/.claude/harness/logs/errors.log" or die;
-    my $log = do { local $/; <$lh> };
-    like $log, qr/ProjectsWorkspace: Unmatched \[ in regex/, '새 모듈: 오류는 하네스 로그에 남음';
+        is $new->{code}, $code, "$why: $command";
+        like $new->{err}, qr/\Q$ws\E\/(?:a\.txt|outside\.txt)/, "막은 경로를 알려 줌: $command" if $code == 2;
+    };
+    $check->('cd "$(mktemp -d)" && touch a', 0, '모르는 폴더 안의 상대 경로는 판단 보류');
+    $check->('touch a.txt; cd $(pwd)/x && touch b', 2, '해석할 수 없는 cd 앞의 위반은 막음');
+    $check->("cd \"\$(mktemp -d)\" && touch $ws/outside.txt", 2, '해석할 수 없는 cd 뒤라도 절대 경로는 검사');
+    $check->("cd \"\$(mktemp -d)\" && touch $ws/Projects/my-app/ok.txt", 0, '절대 경로가 프로젝트 안이면 통과');
+    $check->('cd "$(mktemp -d)" && touch ~/elsewhere.txt', 0, '작업 폴더 밖의 경로는 이 규칙의 대상이 아님');
+    my $log = -e "$home/.claude/harness/logs/errors.log"
+        ? do { open my $lh, '<:raw', "$home/.claude/harness/logs/errors.log"; local $/; <$lh> } : '';
+    unlike $log, qr/Unmatched \[ in regex/, '정규식 오류가 더는 나지 않음';
 }
 # 표시 파일이 없는 폴더, CLAUDE_PROJECT_DIR이 없을 때
 {
@@ -332,7 +337,8 @@ my $off = abs_path(tempdir(CLEANUP => 1));    # 표시 파일이 없는 폴더
 
     my $p = Harness::ProjectsWorkspace::PathPolicy->new(root => '/w');
     is $p->norm('a/../b/./c', '/w/x'), '/w/x/b/c', 'PathPolicy: 경로 정리';
-    ok !eval { $p->norm('rel', undef); 1 }, 'PathPolicy: 기준 폴더 없이 부르면 기존처럼 오류';
+    is $p->norm('rel', undef), undef, 'PathPolicy: 기준 폴더 없이 상대 경로는 판단 보류';
+    is $p->norm('/w/a', undef), '/w/a', 'PathPolicy: 기준 폴더 없어도 절대 경로는 정리';
     is $p->norm('$X/a', '/w'), undef, 'PathPolicy: 모르는 변수는 보류';
     $p->set_var(X => '/w/Projects');
     is $p->norm('$X/a', '/w'), '/w/Projects/a', 'PathPolicy: 아는 변수는 풀기';
