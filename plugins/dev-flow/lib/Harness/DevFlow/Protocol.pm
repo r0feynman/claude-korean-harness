@@ -1,0 +1,46 @@
+package Harness::DevFlow::Protocol;
+# dev-flow가 Claude와 주고받는 약속(질문 제목, 선택지, 신호 명령)을 한곳에 모았습니다.
+# 문구를 바꾸려면 이 파일만 고치면 되고, 단계 클래스와 안내문이 모두 이 값을 씁니다.
+use strict;
+use warnings;
+use utf8;
+use Exporter 'import';
+
+our @EXPORT_OK = qw(
+    CONFIRM_HEADER CONFIRM_YES CONFIRM_NO END_HEADER END_YES END_MORE RECOMMEND_MARK
+    parse_signal is_mutating_tool
+);
+our %EXPORT_TAGS = (all => \@EXPORT_OK);
+
+use constant {
+    CONFIRM_HEADER => '이해 확인',
+    CONFIRM_YES    => '맞아요',
+    CONFIRM_NO     => '고칠 부분 있어요',
+    END_HEADER     => '인터뷰 종료',
+    END_YES        => '마치기',
+    END_MORE       => '더 물어보기',
+    RECOMMEND_MARK => '(추천)',
+};
+
+# 상태를 바꾸지 않는 도구는 막지 않습니다. 여기 있는 도구와, 읽기 전용이 아닌 Bash만 "바꾸는 도구"입니다.
+my %MUTATING = map { $_ => 1 } qw(Write Edit MultiEdit NotebookEdit Agent Task EnterWorktree);
+
+sub is_mutating_tool {
+    my ($ctx, $bash) = @_;
+    my $t = $ctx->tool_name;
+    return 1 if $MUTATING{$t};
+    return !$bash->is_read_only($ctx->bash_command) if $t eq 'Bash';
+    return 0;
+}
+
+# 신호 명령: Bash로 `: dev-flow <동작> [인자]`를 실행합니다. `:`는 아무 일도 하지 않는 셸 명령이라 안전합니다.
+# 돌려주는 값: (동작, 인자) 또는 빈 목록
+sub parse_signal {
+    my ($cmd) = @_;
+    return () unless defined $cmd && $cmd =~ /^\s*:\s+dev-flow\s+([a-z]+)\b\s*(.*?)\s*$/s;
+    my ($act, $arg) = ($1, $2);
+    $arg =~ s/^(['"])(.*)\1$/$2/s;
+    return ($act, $arg);
+}
+
+1;

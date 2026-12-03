@@ -34,6 +34,43 @@ Claude Code가 자연스럽고 간결한 한국어로 답하게 하고, 영어 �
 
 Claude Code의 기본 자동 압축(창이 거의 찼을 때 실행)은 그대로 남아서 최후의 안전장치가 됩니다.
 
+### `dev-flow`
+
+요구사항을 받으면 바로 구현하지 않고, 이해 확인과 모호성 인터뷰를 거치게 합니다. 사용자가 정할 것은 본문 글이 아니라 `AskUserQuestion` 질문 창으로 묻게 합니다.
+
+| 단계 | 하는 일 |
+|---|---|
+| 대기 | Claude가 요청마다 새 요구사항인지 판단합니다. 분류하지 않은 채 파일을 바꾸거나 에이전트를 부르면 훅이 한 번 막습니다. 단순 작업이면 Bash로 `: dev-flow task`를 실행해 분류합니다. |
+| 이해 확인 | Claude가 요구사항을 자기 말로 정리하고 `AskUserQuestion`(header "이해 확인")으로 묻습니다. 사용자가 "맞아요"를 고르기 전에는 수정, 에이전트 호출, 브랜치 생성이 막힙니다. |
+| 인터뷰 | 모호한 부분을 묻습니다. 질문마다 설명, 첫 선택지의 추천안("(추천)"), 선택지별 설명이 없으면 훅이 질문을 돌려보냅니다. "인터뷰 종료" 질문에서 "마치기"를 고르면 끝납니다. |
+
+결정 질문 모듈은 답변 끝에 "골라 주세요", "진행할까요?" 같은 문장이 있으면 `AskUserQuestion`으로 다시 묻게 합니다. 다시 묻게 하는 것은 한 번뿐입니다.
+
+#### 구조
+
+기능을 부품 단위로 고칠 수 있도록 객체지향으로 나누었습니다. 한 모듈이 오류를 내도 다른 모듈은 계속 동작하고, 오류는 `~/.claude/harness/logs/errors.log`에 남습니다.
+
+```
+plugins/dev-flow/
+  bin/harness                    진입점. 모든 훅 이벤트가 이 파일 하나를 부릅니다.
+  etc/modules.conf               켜 둘 모듈 목록
+  lib/Harness/
+    Kernel.pm                    이벤트를 받아 모듈에 나누어 주고 결과를 합칩니다.
+    Context.pm  Result.pm        훅 입력과 출력 객체
+    Store.pm                     세션별 상태. 모듈마다 자기 칸만 씁니다.
+    Registry.pm  Module.pm       모듈 불러오기와 모듈 기본 클래스
+    Transcript.pm  BashIntent.pm  Log.pm   공용 도구
+    Module/DevFlow.pm            단계 전환만 맡습니다.
+    DevFlow/Protocol.pm          질문 제목, 선택지, 신호 명령 같은 약속
+    DevFlow/Phase/*.pm           단계마다 클래스 하나 (Idle, Confirm, Interview)
+    DevFlow/QuestionCheck.pm     인터뷰 질문 검사 규칙
+    Module/AskDecision.pm        결정 질문 모듈
+    AskDecision/Detector.pm      결정을 묻는 문장 찾기 규칙
+  t/                             클래스별 테스트 (prove -l t/)
+```
+
+새 기능은 `Harness::Module`을 상속한 클래스를 만들고 `etc/modules.conf`에 한 줄 더하면 됩니다. 새 단계는 `Harness::DevFlow::Phase`를 상속한 클래스를 만들고 `Module/DevFlow.pm`의 단계 목록에 더합니다.
+
 ## 설치
 
 Claude Code에서 아래 명령을 차례로 실행합니다.
@@ -43,6 +80,7 @@ Claude Code에서 아래 명령을 차례로 실행합니다.
 /plugin install korean-harness@claude-korean-harness
 /plugin install projects-workspace@claude-korean-harness
 /plugin install context-steward@claude-korean-harness
+/plugin install dev-flow@claude-korean-harness
 ```
 
 필요한 플러그인만 설치해도 됩니다.
@@ -77,6 +115,8 @@ mkdir -p Projects .claude && touch .claude/projects-workspace
 | `CLAUDE_KOREAN_HOOK_OFF=1` | 영어 문장 가림과 한국어 재작성 |
 | `CLAUDE_CONCISE_HOOK_OFF=1` | 짧게 답하라는 지침 |
 | `CLAUDE_CONTEXT_HOOK_OFF=1` | context-steward 전체 |
+| `CLAUDE_HARNESS_OFF=1` | dev-flow 전체 |
+| `CLAUDE_HARNESS_DISABLE=DevFlow,AskDecision` | dev-flow의 일부 모듈 |
 
 context-steward는 아래 환경 변수로 조정할 수 있습니다.
 
@@ -97,6 +137,8 @@ projects-workspace는 `.claude/projects-workspace` 파일을 지우면 꺼집니
 - 출력 스타일은 조사와 어미를 살려 쓰므로 토큰을 조금 더 씁니다.
 - 훅은 `/compact`를 직접 실행할 수 없습니다. context-steward는 압축을 권하기만 하고, 실제 압축은 사용자가 `/compact`를 입력하거나 기본 자동 압축이 실행합니다.
 - 훅은 컨텍스트 창 크기를 직접 받지 못해 추정합니다. 추정이 틀리면 `CLAUDE_CONTEXT_WINDOW`로 지정하세요.
+- dev-flow에서 요청이 요구사항인지 판단하는 것은 Claude입니다. 훅은 판단을 건너뛰지 못하게 막을 뿐, 판단이 맞는지는 알지 못합니다.
+- dev-flow의 결정 질문 검사는 문장 형태로 찾기 때문에, 결정이 아닌 질문을 잡거나 다른 표현을 놓칠 수 있습니다.
 
 ## 출처와 라이선스
 

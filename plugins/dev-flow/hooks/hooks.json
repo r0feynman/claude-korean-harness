@@ -1,0 +1,23 @@
+{
+  "description": "dev-flow: 요구사항 이해 확인과 인터뷰 단계, 결정은 AskUserQuestion으로 묻기",
+  "hooks": {
+    "UserPromptSubmit": [
+      { "hooks": [ { "type": "command", "command": "/usr/bin/perl \"${CLAUDE_PLUGIN_ROOT}/bin/harness\" UserPromptSubmit", "timeout": 5 } ] }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash|Agent|Task|EnterWorktree|AskUserQuestion",
+        "hooks": [ { "type": "command", "command": "/usr/bin/perl \"${CLAUDE_PLUGIN_ROOT}/bin/harness\" PreToolUse", "timeout": 5 } ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [ { "type": "command", "command": "/usr/bin/perl \"${CLAUDE_PLUGIN_ROOT}/bin/harness\" PostToolUse", "timeout": 5 } ]
+      }
+    ],
+    "Stop": [
+      { "hooks": [ { "type": "command", "command": "/usr/bin/perl \"${CLAUDE_PLUGIN_ROOT}/bin/harness\" Stop", "timeout": 10 } ] }
+    ]
+  }
+}
