@@ -1,0 +1,14 @@
+#!/usr/bin/perl
+# dev-flow 하네스의 하나뿐인 진입점입니다.
+# 사용법: harness <이벤트 이름>   (훅 입력 JSON은 표준 입력으로 받습니다)
+# 실제 일은 Harness::Kernel이 하고, 기능은 etc/modules.conf에 등록된 모듈이 나누어 맡습니다.
+use strict;
+use warnings;
+use FindBin;
+use lib "$FindBin::RealBin/../lib";
+use Harness::Kernel;
+
+exit Harness::Kernel->new(root => "$FindBin::RealBin/..")->run(
+    event => $ARGV[0] // '',
+    stdin => \*STDIN,
+);

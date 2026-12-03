@@ -1,0 +1,7 @@
+{
+  "name": "dev-flow",
+  "version": "0.1.0",
+  "description": "요구사항을 받으면 이해 확인과 모호성 인터뷰를 거친 뒤에만 구현하게 하고, 사용자가 정할 것은 AskUserQuestion으로 묻게 하는 객체지향 하네스",
+  "author": { "name": "r0feynman" },
+  "license": "MIT"
+}

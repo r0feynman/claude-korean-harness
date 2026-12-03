@@ -5,7 +5,7 @@
   },
   "metadata": {
     "description": "Claude Code를 한국어 사용자에게 맞추는 하네스 모음",
-    "version": "0.2.0"
+    "version": "0.3.0"
   },
   "plugins": [
     {
@@ -22,6 +22,11 @@
       "name": "context-steward",
       "source": "./plugins/context-steward",
       "description": "컨텍스트 50%부터 작업 단계가 끝난 지점에서 압축이나 새 세션을 권하고, 작업 일지로 맥락을 이어 주는 훅"
+    },
+    {
+      "name": "dev-flow",
+      "source": "./plugins/dev-flow",
+      "description": "요구사항을 받으면 이해 확인과 모호성 인터뷰를 거친 뒤에만 구현하게 하고, 사용자가 정할 것은 AskUserQuestion으로 묻게 하는 객체지향 하네스"
     }
   ]
 }
