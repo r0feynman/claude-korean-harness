@@ -1,10 +1,21 @@
 # claude-korean-harness — Claude Code를 한국어 사용자에게 맞추는 하네스
 
-Claude Code가 자연스럽고 간결한 한국어로 답하게 하고, 영어 문장이 화면에 그대로 나오지 않게 합니다. 작업 폴더를 프로젝트별로 정리하는 플러그인도 함께 들어 있습니다.
+Claude Code가 자연스럽고 간결한 한국어로 답하게 하고, 영어 문장이 화면에 그대로 나오지 않게 합니다. 작업 폴더 정리, 컨텍스트 관리, 요구사항 이해 확인과 인터뷰도 함께 들어 있습니다.
 
-## 들어 있는 플러그인
+플러그인은 `korean-harness` 하나입니다. 공통 틀 하나 위에 아래 모듈 6개를 얹은 구조이고, 모듈은 하나씩 끄고 켤 수 있습니다.
 
-### `korean-harness`
+| 모듈 | 하는 일 |
+|---|---|
+| `KoreanOutput` | 영어 문장 가림과 한국어 다시 쓰기 |
+| `Concise` | 짧게 답하라는 지침 |
+| `ProjectsWorkspace` | 작업 폴더의 새 작업을 `Projects/<이름>/`으로 모으고 바깥 쓰기를 막음 |
+| `ContextSteward` | 컨텍스트 관리와 작업 일지 |
+| `DevFlow` | 요구사항 이해 확인과 모호성 인터뷰 |
+| `AskDecision` | 결정할 것을 질문 창으로 묻게 함 |
+
+## 모듈별 설명
+
+### 한국어 출력 (`KoreanOutput`, `Concise`, 출력 스타일)
 
 | 구성 | 하는 일 |
 |---|---|
@@ -13,7 +24,7 @@ Claude Code가 자연스럽고 간결한 한국어로 답하게 하고, 영어 �
 | `Stop` 훅 | 가린 문장이 있었으면 답변 전체를 한국어로 다시 쓰게 합니다. 다시 쓰기는 한 번만 요청해 무한 반복을 막습니다. |
 | `UserPromptSubmit` 훅 | 매 요청마다 "결론 먼저, 짧게, 본질은 유지" 지침을 넣습니다. |
 
-### `projects-workspace`
+### 프로젝트 폴더 (`ProjectsWorkspace`)
 
 켜 둔 작업 폴더에서만 동작합니다.
 
@@ -22,7 +33,7 @@ Claude Code가 자연스럽고 간결한 한국어로 답하게 하고, 영어 �
 | `UserPromptSubmit` 훅 | 매 요청마다 "새 작업은 `Projects/<kebab-case-name>/`에서 한다"는 규칙과 현재 프로젝트 목록을 넣습니다. |
 | `PreToolUse` 훅 | Write, Edit, Bash가 `Projects/<이름>/` 바깥에 파일을 쓰려 하면 막습니다. `.claude/`, `CLAUDE.md`, `.mcp.json`, `.gitignore`는 예외입니다. |
 
-### `context-steward`
+### 컨텍스트 관리 (`ContextSteward`)
 
 긴 작업에서 컨텍스트를 아끼면서도 맥락을 잃지 않게 합니다. 정해진 퍼센트에서 바로 압축하지 않고, 작업 단계가 끝난 지점을 기다립니다.
 
@@ -34,7 +45,7 @@ Claude Code가 자연스럽고 간결한 한국어로 답하게 하고, 영어 �
 
 Claude Code의 기본 자동 압축(창이 거의 찼을 때 실행)은 그대로 남아서 최후의 안전장치가 됩니다.
 
-### `dev-flow`
+### 요구사항 흐름 (`DevFlow`, `AskDecision`)
 
 요구사항을 받으면 바로 구현하지 않고, 이해 확인과 모호성 인터뷰를 거치게 합니다. 사용자가 정할 것은 본문 글이 아니라 `AskUserQuestion` 질문 창으로 묻게 합니다.
 
@@ -56,35 +67,35 @@ Claude Code의 기본 자동 압축(창이 거의 찼을 때 실행)은 그대�
 4. **가정 확인:** 가정이 있으면 가정 내용을 본문에 모두 적고, "가정 확인" 질문으로 확인받아야 합니다. 질문 창에는 지점 이름만 적습니다.
 5. **종료 관문:** 분류표가 있고, 가정을 확인받았고, 모호도가 0.2 이하여야 인터뷰를 마칠 수 있습니다. 기준을 넘으면 사용자가 "모호한 채로 마치기"를 직접 골라야만 끝납니다.
 
-기준값(0.2, 6점, 해석 비교를 권하는 첫 모호도 0.5)은 `plugins/dev-flow/etc/dev-flow.conf`에서 바꿀 수 있습니다.
+기준값(0.2, 6점, 해석 비교를 권하는 첫 모호도 0.5)은 `plugins/korean-harness/etc/dev-flow.conf`에서 바꿀 수 있습니다.
 
 결정 질문 모듈은 답변 끝에 "골라 주세요", "진행할까요?" 같은 문장이 있으면 `AskUserQuestion`으로 다시 묻게 합니다(한 번만). 질문 창은 글이 많으면 읽기 어려우므로, 모든 질문에서 설명은 본문에 번호를 붙여 쓰고 질문 창은 짧게 묻게 합니다.
 
-#### 구조
+## 구조
 
-기능을 부품 단위로 고칠 수 있도록 객체지향으로 나누었습니다. 한 모듈이 오류를 내도 다른 모듈은 계속 동작하고, 오류는 `~/.claude/harness/logs/errors.log`에 남습니다.
+기능을 부품 단위로 고칠 수 있도록 객체지향으로 나누었습니다. 모든 훅 이벤트가 진입점 하나를 부르고, `etc/modules.conf`에 등록된 모듈이 일을 나누어 맡습니다. 모듈마다 상태 칸이 따로 있어서 한 모듈을 고쳐도 다른 모듈의 상태는 건드리지 않습니다. 한 모듈이 오류를 내도 다른 모듈은 계속 동작하고, 오류는 `~/.claude/harness/logs/errors.log`에 남습니다.
 
 ```
-plugins/dev-flow/
+plugins/korean-harness/
   bin/harness                    진입점. 모든 훅 이벤트가 이 파일 하나를 부릅니다.
-  etc/modules.conf               켜 둘 모듈 목록
+  etc/modules.conf               켜 둘 모듈과 각 모듈이 받는 이벤트
   etc/dev-flow.conf              인터뷰 기준값
+  hooks/hooks.json               훅 등록
+  output-styles/korean-natural.md
   lib/Harness/
     Kernel.pm                    이벤트를 받아 모듈에 나누어 주고 결과를 합칩니다.
     Context.pm  Result.pm        훅 입력과 출력 객체
     Store.pm                     세션별 상태. 모듈마다 자기 칸만 씁니다.
     Registry.pm  Module.pm       모듈 불러오기와 모듈 기본 클래스
-    Transcript.pm  BashIntent.pm  Log.pm   공용 도구
-    Module/DevFlow.pm            단계 전환만 맡습니다.
-    DevFlow/Protocol.pm          질문 제목, 선택지, 신호 명령 같은 약속
-    DevFlow/Phase/*.pm           단계마다 클래스 하나 (Idle, Confirm, Interview)
-    DevFlow/QuestionCheck.pm     인터뷰 질문 검사 규칙
-    DevFlow/Clarity.pm           분류표와 모호도 계산
-    DevFlow/Point.pm             모호 지점 읽기와 질문/가정 판정
-    Config.pm                    설정 파일(etc/dev-flow.conf) 읽기
-    Module/AskDecision.pm        결정 질문 모듈
-    AskDecision/Detector.pm      결정을 묻는 문장 찾기 규칙
+    Config.pm  Log.pm  Transcript.pm  BashIntent.pm   공용 도구
+    Module/*.pm                  모듈 6개 (KoreanOutput, Concise, ProjectsWorkspace, ContextSteward, DevFlow, AskDecision)
+    KoreanOutput/                영어 문장 판별, 코드 블록 추적, 가림 표시, 대화 기록 읽기
+    ProjectsWorkspace/           셸 명령 토큰 나누기, Bash 해석, 경로 판정, 프로젝트 목록
+    ContextSteward/              사용량 읽기, 창 크기 추정, 작업 일지 찾기
+    DevFlow/                     단계(Idle, Confirm, Interview), 분류표, 모호 지점, 질문 검사, 약속 문구
+    AskDecision/                 결정을 묻는 문장 찾기
   t/                             클래스별 테스트 (prove -l t/)
+  t/legacy/                      옮기기 전 스크립트. 새 모듈과 결과가 같은지 비교하는 데 씁니다.
 ```
 
 새 기능은 `Harness::Module`을 상속한 클래스를 만들고 `etc/modules.conf`에 한 줄 더하면 됩니다. 새 단계는 `Harness::DevFlow::Phase`를 상속한 클래스를 만들고 `Module/DevFlow.pm`의 단계 목록에 더합니다.
@@ -96,14 +107,9 @@ Claude Code에서 아래 명령을 차례로 실행합니다.
 ```
 /plugin marketplace add r0feynman/claude-korean-harness
 /plugin install korean-harness@claude-korean-harness
-/plugin install projects-workspace@claude-korean-harness
-/plugin install context-steward@claude-korean-harness
-/plugin install dev-flow@claude-korean-harness
 ```
 
-필요한 플러그인만 설치해도 됩니다.
-
-### korean-harness 설정
+### 출력 스타일 설정
 
 `~/.claude/settings.json`에 아래 두 값을 넣고 새 세션을 엽니다.
 
@@ -116,7 +122,7 @@ Claude Code에서 아래 명령을 차례로 실행합니다.
 
 Claude 데스크톱 앱에서는 Settings → Code에서 출력 스타일을 골라도 됩니다.
 
-### projects-workspace 켜기
+### 프로젝트 폴더 규칙 켜기
 
 정리하고 싶은 작업 폴더에서 아래 명령을 한 번 실행합니다.
 
@@ -128,22 +134,22 @@ mkdir -p Projects .claude && touch .claude/projects-workspace
 
 ## 끄기
 
-| 환경 변수 | 끄는 기능 |
+| 방법 | 끄는 기능 |
 |---|---|
+| `CLAUDE_HARNESS_OFF=1` | 하네스 전체 |
+| `CLAUDE_HARNESS_DISABLE=DevFlow,AskDecision` | 적은 모듈만 (쉼표로 구분) |
+| `etc/modules.conf`의 줄 앞에 `#` | 그 모듈 |
 | `CLAUDE_KOREAN_HOOK_OFF=1` | 영어 문장 가림과 한국어 재작성 |
 | `CLAUDE_CONCISE_HOOK_OFF=1` | 짧게 답하라는 지침 |
-| `CLAUDE_CONTEXT_HOOK_OFF=1` | context-steward 전체 |
-| `CLAUDE_HARNESS_OFF=1` | dev-flow 전체 |
-| `CLAUDE_HARNESS_DISABLE=DevFlow,AskDecision` | dev-flow의 일부 모듈 |
+| `CLAUDE_CONTEXT_HOOK_OFF=1` | 컨텍스트 관리 |
+| `.claude/projects-workspace` 파일 삭제 | 그 폴더의 프로젝트 폴더 규칙 |
 
-context-steward는 아래 환경 변수로 조정할 수 있습니다.
+컨텍스트 관리는 아래 환경 변수로 조정할 수 있습니다.
 
 | 환경 변수 | 뜻 |
 |---|---|
 | `CLAUDE_CONTEXT_SOFT_PCT=50` | 안내를 시작할 사용률(%) |
 | `CLAUDE_CONTEXT_WINDOW=1000000` | 컨텍스트 창 크기. 없으면 모델 이름과 사용량으로 추정합니다. |
-
-projects-workspace는 `.claude/projects-workspace` 파일을 지우면 꺼집니다.
 
 ## 한계
 

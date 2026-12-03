@@ -4,29 +4,14 @@
     "name": "r0feynman"
   },
   "metadata": {
-    "description": "Claude Code를 한국어 사용자에게 맞추는 하네스 모음",
-    "version": "0.3.0"
+    "description": "Claude Code를 한국어 사용자에게 맞추는 하네스",
+    "version": "1.0.0"
   },
   "plugins": [
     {
       "name": "korean-harness",
       "source": "./plugins/korean-harness",
-      "description": "자연스럽고 간결한 한국어 출력 스타일, 영어 문장 가림, 한국어 재작성 훅"
-    },
-    {
-      "name": "projects-workspace",
-      "source": "./plugins/projects-workspace",
-      "description": "작업 폴더의 새 작업을 Projects/<이름>/ 폴더로 모으고 바깥 쓰기를 막는 훅"
-    },
-    {
-      "name": "context-steward",
-      "source": "./plugins/context-steward",
-      "description": "컨텍스트 50%부터 작업 단계가 끝난 지점에서 압축이나 새 세션을 권하고, 작업 일지로 맥락을 이어 주는 훅"
-    },
-    {
-      "name": "dev-flow",
-      "source": "./plugins/dev-flow",
-      "description": "요구사항을 받으면 이해 확인과 모호성 인터뷰를 거친 뒤에만 구현하게 하고, 사용자가 정할 것은 AskUserQuestion으로 묻게 하는 객체지향 하네스"
+      "description": "한국어 출력, 영어 문장 가림, 프로젝트 폴더 규칙, 컨텍스트 관리, 요구사항 이해 확인과 인터뷰, 결정 질문을 담은 객체지향 하네스"
     }
   ]
 }
