@@ -15,7 +15,7 @@ sub guidance {
     return <<"EOF";
 [dev-flow] 지금은 이해 확인 단계입니다. 요구사항: $title
 1. 사용자의 요구사항을 Claude의 말로 정리합니다: 목표, 범위, 하지 않을 것, 완료 기준.
-2. 정리한 내용을 보여 준 뒤 AskUserQuestion으로 묻습니다. header "$h", 선택지 "$y"와 "$n".
+2. AskUserQuestion으로 묻습니다. 질문 창만 보고도 판단할 수 있도록 정리한 내용을 질문 문장 안에 직접 적습니다. header는 "$h", 선택지는 "$y"와 "$n"입니다.
 3. 사용자가 "$y"를 고르기 전에는 파일 수정, 에이전트 호출, 브랜치 생성이 막힙니다.
 사용자가 이 요구사항을 그만두거나 전혀 다른 일을 시키면, AskUserQuestion으로 흐름을 끝낼지 확인한 뒤 Bash로 `: dev-flow cancel`을 실행합니다.
 EOF

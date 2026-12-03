@@ -1,41 +1,155 @@
 package Harness::DevFlow::Phase::Interview;
-# 인터뷰 단계: 구현에 필요한데 모호한 부분을 AskUserQuestion으로 묻습니다.
-# 사용자가 "인터뷰 종료" 질문에서 "마치기"를 고르면 끝납니다.
+# 인터뷰 단계: 분류표로 빈칸을 찾고, 모호 지점마다 질문할지 가정할지 정해 모호도를 낮춥니다.
+#   table 신호: 분류표를 기록하고 모호도를 계산합니다 (Clarity).
+#   point 신호: 모호 지점을 기록하고 질문할지 가정할지 판정합니다 (Point).
+#   인터뷰 종료 조건: 분류표가 있고, 가정을 모두 확인받았고, 모호도가 기준 이하일 것.
+#   모호도가 기준을 넘으면 사용자가 "모호한 채로 마치기"를 직접 골랐을 때만 끝납니다.
 use strict;
 use warnings;
 use utf8;
 use parent 'Harness::DevFlow::Phase';
 use Harness::DevFlow::Protocol qw(:all);
 use Harness::DevFlow::QuestionCheck;
+use Harness::DevFlow::Clarity;
+use Harness::DevFlow::Point;
 
-sub name { 'interview' }
+sub name    { 'interview' }
+sub signals { qw(table point) }
 
-sub init_checker { $_[0]{check} //= Harness::DevFlow::QuestionCheck->new }
+sub init {
+    my ($self) = @_;
+    $self->{check}   = Harness::DevFlow::QuestionCheck->new;
+    $self->{clarity} = Harness::DevFlow::Clarity->new;
+    $self->{point}   = Harness::DevFlow::Point->new(ask_min => $self->ask_min);
+}
+
+sub ambiguity_max { $_[0]->config->get('ambiguity_max', 0.2) }
+sub ask_min       { $_[0]->config->get('ask_min', 6) }
+sub compare_min   { $_[0]->config->get('compare_min', 0.5) }
+
+# ---- 인터뷰 상태 (세션 상태의 interview 칸) ----
+sub data {
+    my ($self, $state) = @_;
+    my $d = $state->get('interview');
+    return ref $d eq 'HASH' ? { %$d } : { points => [], assume_confirmed => 0 };
+}
+sub save { my ($self, $state, $d) = @_; $state->set(interview => $d) }
+
+sub assumptions { my ($self, $d) = @_; grep { $_->{decision} eq 'assume' } @{ $d->{points} // [] } }
+sub unconfirmed { my ($self, $d) = @_; my $n = () = $self->assumptions($d); $n - ($d->{assume_confirmed} // 0) }
+sub ambiguity   { my ($self, $d) = @_; $d->{table} ? $self->{clarity}->ambiguity($d->{table}) : undef }
+
+# 인터뷰를 마칠 수 없는 이유 목록 (비어 있으면 마칠 수 있음)
+sub end_blockers {
+    my ($self, $d, %o) = @_;
+    my @b;
+    push @b, '분류표를 아직 기록하지 않았습니다. `: dev-flow table ...`로 먼저 기록합니다.' unless $d->{table};
+    my $u = $self->unconfirmed($d);
+    push @b, "확인받지 않은 가정이 ${u}개 있습니다. header \"" . ASSUME_HEADER . "\" 질문으로 먼저 확인받습니다." if $u > 0;
+    my $a = $self->ambiguity($d);
+    if (!$o{forced} && defined $a && $a > $self->ambiguity_max) {
+        push @b, "모호도가 ${a}로 기준 " . $self->ambiguity_max . "를 넘습니다. 더 물어서 모호도를 낮추거나, 사용자에게 \""
+            . END_FORCE . "\" 선택지를 주고 현재 모호도를 질문 문장에 적습니다.";
+    }
+    return @b;
+}
 
 sub rules {
     my ($self) = @_;
-    my ($eh, $ey, $em, $mark) = (END_HEADER, END_YES, END_MORE, RECOMMEND_MARK);
+    my ($eh, $ey, $em, $ef, $ah, $ay, $mark) = (END_HEADER, END_YES, END_MORE, END_FORCE, ASSUME_HEADER, ASSUME_YES, RECOMMEND_MARK);
+    my ($max, $ask, $cmp) = ($self->ambiguity_max, $self->ask_min, $self->compare_min);
     return <<"EOF";
-- 구현하는 데 필요한데 아직 모호한 부분을 찾아 AskUserQuestion으로 묻습니다. 한 번에 1~4개를 묻습니다.
-- 질문 문장에는 왜 정해야 하는지 설명을 씁니다. 추천안을 첫 선택지에 두고 label 끝에 "$mark"를 붙입니다. 선택지마다 description에 고르면 어떻게 되는지와 장단점을 씁니다.
-- 더 물을 것이 없으면 header "$eh"로 묻습니다. 선택지는 "$ey $mark"와 "$em"입니다.
-- 사용자가 "$ey"를 고르기 전에는 파일 수정, 에이전트 호출, 브랜치 생성이 막힙니다.
+1. 분류표를 기록합니다: `: dev-flow table 목표=명확 범위=일부 동작=일부 예외=없음 제약=일부 완료기준=없음 기존코드=해당없음`
+   - 값은 명확, 일부, 없음 중 하나입니다. 기존 코드를 고치는 작업이면 기존코드도 명확, 일부, 없음으로 매기고, 새로 만드는 작업이면 해당없음으로 둡니다.
+   - 훅이 모호도를 계산해 알려 줍니다. 표와 모호도를 사용자에게 짧게 보여 줍니다. 첫 모호도가 ${cmp}를 넘으면 읽기 전용 에이전트(Plan) 2~3개에게 따로 해석을 쓰게 해 갈리는 지점을 찾습니다.
+2. 빈칸(일부, 없음)에서 모호 지점을 찾아 기록합니다: `: dev-flow point "지점" 영향=1~3 불확실성=1~3 가정="Claude가 정한 답"`
+   - 영향: 잘못 골랐을 때 다시 만드는 비용. 불확실성: 요청과 맥락만으로 답을 추론하기 어려운 정도.
+   - 곱이 $ask 이상이면 질문하고, 미만이면 가정으로 기록합니다(가정= 필수).
+3. 질문은 AskUserQuestion으로 한 번에 4개까지 합니다. 질문 문장에 왜 정해야 하는지 쓰고, 추천안을 첫 선택지에 두고 label 끝에 "$mark"을 붙이고, 선택지마다 description에 결과와 장단점을 씁니다. 질문 창만 보고도 이해되게 내용을 질문 안에 직접 적습니다.
+4. 답을 받으면 분류표를 다시 기록해 모호도를 갱신합니다.
+5. 가정이 있으면 header "$ah"으로 모든 가정 내용을 질문 문장에 적어 확인받습니다. 선택지는 "${ay}요 $mark"와 "고칠 가정 있어요"입니다.
+6. 모호도가 $max 이하이고 가정을 확인받았으면 header "$eh"로 묻습니다. 선택지는 "$ey $mark"와 "$em"입니다. 모호도가 ${max}를 넘는데 사용자가 끝내려 하면 "$ef" 선택지를 줍니다.
+7. 사용자가 "$ey"를 고르기 전에는 파일 수정, 쓰기 에이전트 호출, 브랜치 생성이 막힙니다.
 EOF
+}
+
+sub status_line {
+    my ($self, $d) = @_;
+    my $a = $self->ambiguity($d);
+    my @p = @{ $d->{points} // [] };
+    my $asks = grep { $_->{decision} eq 'ask' } @p;
+    return sprintf "분류표 %s, 모호도 %s (기준 %s), 질문할 지점 %d개, 가정 %d개 중 확인 안 된 것 %d개",
+        $d->{table} ? '기록됨' : '없음', defined $a ? $a : '-', $self->ambiguity_max,
+        $asks, scalar(@p) - $asks, $self->unconfirmed($d);
 }
 
 sub guidance {
     my ($self, $ctx, $state) = @_;
-    my $title = $self->title_of($state);
-    my $n = scalar @{ $state->get('answers') // [] };
-    return "[dev-flow] 지금은 인터뷰 단계입니다. 요구사항: $title (지금까지 받은 답 ${n}개)\n" . $self->rules;
+    my $d = $self->data($state);
+    return "[dev-flow] 지금은 인터뷰 단계입니다. 요구사항: " . $self->title_of($state) . "\n현재 상태: "
+        . $self->status_line($d) . "\n" . $self->rules;
 }
 
+# ---- 신호 ----
+sub signal {
+    my ($self, $ctx, $state, $flow, $act, $arg) = @_;
+    my $d = $self->data($state);
+    my $r = $self->result;
+    if ($act eq 'table') {
+        my ($t, @err) = $self->{clarity}->parse($arg, $d->{table});
+        return $r->add_context("[dev-flow] 분류표를 기록하지 못했습니다.\n" . join("\n", map { "- $_" } @err)) if @err;
+        my $first = !$d->{table};
+        $d->{table} = $t;
+        my $a = $self->{clarity}->ambiguity($t);
+        $d->{first_ambiguity} //= $a;
+        $self->save($state, $d);
+        my $msg = "[dev-flow] 분류표를 기록했습니다. 모호도 $a (기준 " . $self->ambiguity_max . ", "
+            . $self->{clarity}->mode_label($t) . ")\n" . $self->{clarity}->render($t)
+            . "\n표와 모호도를 사용자에게 짧게 보여 줍니다.";
+        $msg .= "\n첫 모호도가 " . $self->compare_min . "를 넘습니다. 읽기 전용 에이전트(Plan) 2~3개에게 따로 해석을 쓰게 해 갈리는 지점을 point로 기록하세요."
+            if $first && $a > $self->compare_min;
+        $msg .= $a <= $self->ambiguity_max
+            ? "\n모호도가 기준 이하입니다. 질문할 지점을 다 묻고 가정을 확인받았다면 인터뷰 종료로 묻습니다."
+            : "\n빈칸(일부, 없음)에서 모호 지점을 찾아 `: dev-flow point`로 기록합니다.";
+        return $r->add_context($msg);
+    }
+    if ($act eq 'point') {
+        my ($p, @err) = $self->{point}->parse($arg);
+        return $r->add_context("[dev-flow] 모호 지점을 기록하지 못했습니다.\n" . join("\n", map { "- $_" } @err)) unless $p;
+        my @pts = grep { $_->{text} ne $p->{text} } @{ $d->{points} // [] };
+        $d->{points} = [ @pts, $p ];
+        $self->save($state, $d);
+        my $head = "[dev-flow] 모호 지점 \"$p->{text}\": 영향 $p->{impact} × 불확실성 $p->{uncertainty} = $p->{score}점.";
+        return $r->add_context($p->{decision} eq 'ask'
+            ? "$head 기준 " . $self->ask_min . "점 이상이라 사용자에게 질문합니다."
+            : "$head 기준 미만이라 가정으로 기록했습니다: $p->{assumption}\n인터뷰를 마치기 전에 header \"" . ASSUME_HEADER . "\" 질문으로 모든 가정을 모아 확인받습니다.");
+    }
+    return undef;
+}
+
+# ---- 도구 실행 전 ----
 sub before_tool {
     my ($self, $ctx, $state, $flow) = @_;
     if ($ctx->tool_name eq 'AskUserQuestion') {
-        my @p = $self->init_checker->problems($ctx->questions);
+        my $d = $self->data($state);
+        my @q = $ctx->questions;
+        my @p = $self->{check}->problems(@q);
+        for my $q (@q) {
+            my $h = $q->{header} // '';
+            if ($h eq END_HEADER) {
+                my $has_force = grep { index($_->{label} // '', END_FORCE) == 0 } @{ $q->{options} // [] };
+                my @b = $self->end_blockers($d, forced => $has_force);
+                push @p, map { "인터뷰 종료 전 확인: $_" } @b;
+            }
+            elsif ($h eq ASSUME_HEADER) {
+                my $text = join ' ', $q->{question} // '', map { $_->{description} // '' } @{ $q->{options} // [] };
+                my @missing = grep { index($text, $_->{text}) < 0 } $self->assumptions($d);
+                push @p, '가정 확인 질문에 다음 지점의 가정 내용을 직접 적어 주세요: ' . join(', ', map { "\"$_->{text}\"" } @missing)
+                    if @missing;
+            }
+        }
         return undef unless @p;
-        return $self->result->block("[dev-flow] 인터뷰 질문을 보완한 뒤 다시 물어 주세요.\n" . join "\n", map { "- $_" } @p);
+        return $self->result->block("[dev-flow] 질문을 보완한 뒤 다시 물어 주세요.\n" . join "\n", map { "- $_" } @p);
     }
     return undef unless $self->is_mutating($ctx);
     return $self->result->block(
@@ -44,30 +158,55 @@ sub before_tool {
     );
 }
 
+# ---- 답을 받은 뒤 ----
 sub after_question {
     my ($self, $ctx, $state, $flow) = @_;
-    my @answered = $ctx->answered_questions;
-    my $finished = 0;
+    my $d = $self->data($state);
     my @log = @{ $state->get('answers') // [] };
-    for my $q (@answered) {
-        if ($q->{header} eq END_HEADER) {
-            $finished = 1 if index($q->{answer} // '', END_YES) == 0;
+    my $r = $self->result;
+    my ($end, $forced);
+    for my $q ($ctx->answered_questions) {
+        my ($h, $ans) = ($q->{header}, $q->{answer} // '');
+        next if $h eq CONFIRM_HEADER;
+        if ($h eq END_HEADER) {
+            if    (index($ans, END_FORCE) == 0) { ($end, $forced) = (1, 1) }
+            elsif (index($ans, END_YES) == 0)   { $end = 1 }
             next;
         }
-        next if $q->{header} eq CONFIRM_HEADER;
-        push @log, { header => $q->{header}, question => $q->{question}, answer => $q->{answer} // '' };
+        if ($h eq ASSUME_HEADER) {
+            if (index($ans, ASSUME_YES) == 0) {
+                $d->{assume_confirmed} = scalar(() = $self->assumptions($d));
+                $r->add_context('[dev-flow] 사용자가 가정을 모두 확인했습니다.');
+            }
+            else {
+                $r->add_context("[dev-flow] 사용자가 고칠 가정이 있다고 답했습니다 (답: $ans). "
+                    . '해당 지점을 질문으로 바꾸거나 가정을 고쳐 point로 다시 기록한 뒤 다시 확인받습니다.');
+            }
+        }
+        push @log, { header => $h, question => $q->{question}, answer => $ans };
     }
     $state->set(answers => \@log);
-    return undef unless $finished;
+    $self->save($state, $d);
+    return $r unless $end;
 
-    my $list = join "\n", map { "- $_->{header}: $_->{answer}" } @log;
-    $list = '- (추가로 정한 것 없음)' unless length $list;
-    $flow->finish($state, $ctx);
-    return $self->result->add_context(<<"EOF");
-[dev-flow] 인터뷰를 마쳤습니다. 이번 요청에서는 작업을 진행할 수 있습니다.
+    my @b = $self->end_blockers($d, forced => $forced);
+    return $r->add_context("[dev-flow] 아직 인터뷰를 마칠 수 없습니다.\n" . join "\n", map { "- $_" } @b) if @b;
+
+    my $a = $self->ambiguity($d);
+    my $decided = join "\n", map { "- $_->{header}: $_->{answer}" } grep { $_->{header} ne ASSUME_HEADER } @log;
+    my $assumed = join "\n", map { "- $_->{text}: $_->{assumption}" } $self->assumptions($d);
+    my $table = $d->{table} ? $self->{clarity}->render($d->{table}) : '(없음)';
+    $flow->finish($state, $ctx, ambiguity => $a, forced => $forced ? 1 : 0);
+    my $note = $forced ? "\n사용자가 모호도가 기준을 넘은 채로 마치기로 했습니다. 남은 모호함을 구현할 때 주의합니다." : '';
+    return $r->add_context(<<"EOF");
+[dev-flow] 인터뷰를 마쳤습니다. 이번 요청에서는 작업을 진행할 수 있습니다.$note
+분류표: $table
+모호도: $a
 정한 내용:
-$list
-다음 단계(구현 계획)는 아직 하네스에 없습니다. 무엇을 할지 사용자에게 AskUserQuestion으로 확인합니다.
+@{[ length $decided ? $decided : '- (없음)' ]}
+가정:
+@{[ length $assumed ? $assumed : '- (없음)' ]}
+다음 단계(구현 계획)는 아직 하네스에 없습니다. 사용자가 이미 다음 할 일을 정했다면 그대로 진행하고, 정하지 않았다면 AskUserQuestion으로 확인합니다.
 EOF
 }
 

@@ -64,10 +64,15 @@ is run_hook($home, 'PreToolUse', ask_input(@good))->{code}, 0, '잘 갖춘 질�
 my @good_wrong_order = ['저장 위치', $good[0][1], [reverse @{ $good[0][2] }]];
 like run_hook($home, 'PreToolUse', ask_input(@good_wrong_order))->{err}, qr/첫 번째/, '추천안이 첫 선택지가 아니면 막음';
 run_hook($home, 'PostToolUse', answered_input({ $good[0][1] => 'DB (추천)' }, @good));
-like run_hook($home, 'UserPromptSubmit', { prompt_id => 'p4' })->{out}, qr/받은 답 1개/, '받은 답 수를 안내';
+like run_hook($home, 'UserPromptSubmit', { prompt_id => 'p4' })->{out}, qr/현재 상태: 분류표 없음/, '인터뷰 상태를 안내';
 
 my @end = ['인터뷰 종료', '더 정할 것이 없습니다. 인터뷰를 마칠까요?', [['마치기 (추천)', '인터뷰를 끝내고 다음으로 갑니다.'], ['더 물어보기', '모호한 부분을 더 묻습니다.']]];
-is run_hook($home, 'PreToolUse', ask_input(@end))->{code}, 0, '인터뷰 종료 질문은 형식 검사에서 제외';
+like run_hook($home, 'PreToolUse', ask_input(@end))->{err}, qr/분류표를 아직 기록하지/, '분류표가 없으면 종료 질문을 막음';
+my $table = ': dev-flow table 목표=명확 범위=명확 동작=명확 예외=없음 제약=명확 완료기준=명확 기존코드=해당없음';
+is run_hook($home, 'PreToolUse', { tool_name => 'Bash', tool_input => { command => $table }, prompt_id => 'p4' })->{code}, 0, 'table 신호는 인터뷰 단계에서 통과';
+like run_hook($home, 'PostToolUse', { tool_name => 'Bash', tool_input => { command => $table } })->{json}{hookSpecificOutput}{additionalContext},
+    qr/모호도 0\.15/, 'table 신호를 기록하고 모호도를 알려 줌';
+is run_hook($home, 'PreToolUse', ask_input(@end))->{code}, 0, '조건을 갖추면 종료 질문 통과 (형식 검사 제외)';
 $r = run_hook($home, 'PostToolUse', { %{ answered_input({ $end[0][1] => '마치기 (추천)' }, @end) }, prompt_id => 'p4' });
 like $r->{json}{hookSpecificOutput}{additionalContext}, qr/저장 위치: DB/, '마치면 정한 내용을 정리해 줌';
 is phase(), 'idle', '마치면 대기 단계로';

@@ -33,7 +33,7 @@ sub modules {
         my $obj = eval {
             (my $file = "$class.pm") =~ s{::}{/}g;
             require $file;
-            $class->new;
+            $class->new(root => $self->{root});
         };
         if ($obj) { push @mods, $obj }
         elsif ($self->{log}) { $self->{log}->error($name, 'load', $@) }

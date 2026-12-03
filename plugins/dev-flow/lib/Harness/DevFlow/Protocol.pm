@@ -7,7 +7,8 @@ use utf8;
 use Exporter 'import';
 
 our @EXPORT_OK = qw(
-    CONFIRM_HEADER CONFIRM_YES CONFIRM_NO END_HEADER END_YES END_MORE RECOMMEND_MARK
+    CONFIRM_HEADER CONFIRM_YES CONFIRM_NO END_HEADER END_YES END_MORE END_FORCE
+    ASSUME_HEADER ASSUME_YES ASSUME_NO RECOMMEND_MARK
     parse_signal is_mutating_tool
 );
 our %EXPORT_TAGS = (all => \@EXPORT_OK);
@@ -19,6 +20,10 @@ use constant {
     END_HEADER     => '인터뷰 종료',
     END_YES        => '마치기',
     END_MORE       => '더 물어보기',
+    END_FORCE      => '모호한 채로 마치기',
+    ASSUME_HEADER  => '가정 확인',
+    ASSUME_YES     => '모두 맞아',
+    ASSUME_NO      => '고칠 가정 있어요',
     RECOMMEND_MARK => '(추천)',
 };
 
@@ -44,7 +49,7 @@ sub parse_signal {
     my ($cmd) = @_;
     return () unless defined $cmd && $cmd =~ /^\s*:\s+dev-flow\s+([a-z]+)\b\s*(.*?)\s*$/s;
     my ($act, $arg) = ($1, $2);
-    $arg =~ s/^(['"])(.*)\1$/$2/s;
+    $arg =~ s/^(['"])([^'"]*)\1$/$2/s;    # 인자 전체를 감싼 따옴표만 벗깁니다.
     return ($act, $arg);
 }
 

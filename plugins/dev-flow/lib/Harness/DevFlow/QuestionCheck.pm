@@ -29,7 +29,7 @@ sub problems {
             if @short;
         my @rec = grep { index($_->{label} // '', $mark) >= 0 || ($_->{label} // '') =~ /\(Recommended\)/ } @opts;
         if (!@rec) {
-            push @p, "$name: 추천안을 첫 선택지에 두고 label 끝에 \"$mark\"를 붙여 주세요.";
+            push @p, "$name: 추천안을 첫 선택지에 두고 label 끝에 \"$mark\"을 붙여 주세요.";
         }
         elsif ($rec[0] != $opts[0]) {
             push @p, "$name: 추천안을 첫 번째 선택지로 옮겨 주세요.";
