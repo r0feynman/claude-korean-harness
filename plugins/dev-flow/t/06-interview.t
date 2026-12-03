@@ -17,7 +17,7 @@ sub state { my $f = "$home/.claude/harness/state/test-session.json"; open my $fh
 
 # 인터뷰 단계로 들어가기
 my @confirm = ['이해 확인', '정리: 알림 기능을 만듭니다. 이해한 내용이 맞나요?', [['맞아요', '인터뷰로 넘어갑니다.'], ['고칠 부분 있어요', '다시 정리합니다.']]];
-run_hook($home, 'PreToolUse', ask_input(@confirm));
+run_hook($home, 'PreToolUse', bash(': dev-flow requirement 알림'));
 run_hook($home, 'PostToolUse', answered_input({ $confirm[0][1] => '맞아요' }, @confirm));
 is state()->{phase}, 'interview', '인터뷰 단계';
 
@@ -26,22 +26,22 @@ is run_hook($home, 'PreToolUse', bash(': dev-flow point "x" 영향=1 불확실�
 
 # ---- table ----
 like post(': dev-flow table 목표=명확'), qr/기록하지 못했습니다.*빠진 분류/s, '빠진 분류가 있으면 기록하지 않음';
-my $ctx = post(': dev-flow table 목표=명확 범위=일부 동작=일부 예외=없음 제약=일부 완료기준=없음 기존코드=명확');
-like $ctx, qr/모호도 0\.46 \(기준 0\.2, 기존 코드 가중치\)/, '모호도와 가중치 종류를 알려 줌';
+my $ctx = post(': dev-flow table 목표=명확 범위=일부 하지않을것=일부 동작=일부 예외=없음 제약=일부 완료기준=없음 기존코드=명확');
+like $ctx, qr/모호도 0\.49 \(기준 0\.2, 기존 코드 가중치\)/, '모호도와 가중치 종류를 알려 줌';
 unlike $ctx, qr/해석을 쓰게/, '첫 모호도가 0.5 이하이면 해석 비교 안내 없음';
-like post(': dev-flow table 범위=명확 동작=명확 완료기준=명확 제약=없음'), qr/모호도 0\.25/, '일부만 다시 기록해도 기존 표에 합침';
+like post(': dev-flow table 범위=명확 동작=명확 완료기준=명확 제약=없음'), qr/모호도 0\.31/, '일부만 다시 기록해도 기존 표에 합침';
 
 # ---- point ----
 like post(': dev-flow point "알림 방식" 영향=3 불확실성=3'), qr/9점.*질문합니다/, '9점은 질문';
 like post(': dev-flow point "끄기 설정" 영향=1 불확실성=2 가정="설정에 끄기 스위치를 둔다"'), qr/가정으로 기록했습니다: 설정에 끄기 스위치를 둔다/, '2점은 가정';
 like post(': dev-flow point "x" 영향=1 불확실성=1'), qr/가정=/, '가정 없는 저점 지점은 기록하지 않음';
-like run_hook($home, 'UserPromptSubmit', { prompt_id => 'p2' })->{out}, qr/모호도 0\.25 \(기준 0\.2\), 질문할 지점 1개, 가정 1개 중 확인 안 된 것 1개/, '상태 줄 안내';
+like run_hook($home, 'UserPromptSubmit', { prompt_id => 'p2' })->{out}, qr/모호도 0\.31 \(기준 0\.2\), 질문할 지점 1개, 가정 1개 중 확인 안 된 것 1개/, '상태 줄 안내';
 
 # ---- 종료 관문 ----
 my @end = ['인터뷰 종료', '인터뷰를 마칠까요?', [['마치기 (추천)', '끝냅니다.'], ['더 물어보기', '더 묻습니다.']]];
 my $r = run_hook($home, 'PreToolUse', ask_input(@end));
 like $r->{err}, qr/확인받지 않은 가정이 1개/, '가정을 확인받기 전에는 종료 질문을 막음';
-like $r->{err}, qr/모호도가 0\.25로 기준 0\.2를 넘습니다/, '모호도가 기준을 넘으면 종료 질문을 막음';
+like $r->{err}, qr/모호도가 0\.31로 기준 0\.2를 넘습니다/, '모호도가 기준을 넘으면 종료 질문을 막음';
 
 # 가정 확인: 가정 내용이 질문에 없으면 막음
 my @assume_bad = ['가정 확인', '가정을 이대로 반영해도 될까요? 모두 확인해 주세요.', [['모두 맞아요 (추천)', '가정을 그대로 반영합니다.'], ['고칠 가정 있어요', '고칠 가정을 알려 주시면 질문으로 바꿉니다.']]];
@@ -65,7 +65,7 @@ my @assume2 = ['가정 확인', '다음 가정을 반영해도 될까요? 끄기
 run_hook($home, 'PostToolUse', answered_input({ $assume2[0][1] => '모두 맞아요 (추천)' }, @assume2));
 
 # 강제 종료: 선택지가 있으면 종료 질문 통과, 사용자가 고르면 끝남
-my @force = ['인터뷰 종료', '모호도가 0.25로 기준 0.2를 넘습니다. 그래도 마칠까요?', [['더 물어보기 (추천)', '모호한 부분을 더 묻습니다.'], ['모호한 채로 마치기', '남은 모호함을 안고 진행합니다.']]];
+my @force = ['인터뷰 종료', '모호도가 0.31로 기준 0.2를 넘습니다. 그래도 마칠까요?', [['더 물어보기 (추천)', '모호한 부분을 더 묻습니다.'], ['모호한 채로 마치기', '남은 모호함을 안고 진행합니다.']]];
 is run_hook($home, 'PreToolUse', ask_input(@force))->{code}, 0, '강제 종료 선택지가 있으면 종료 질문 통과';
 $r = run_hook($home, 'PostToolUse', { %{ answered_input({ $force[0][1] => '모호한 채로 마치기' }, @force) }, prompt_id => 'p3' });
 my $done = $r->{json}{hookSpecificOutput}{additionalContext};

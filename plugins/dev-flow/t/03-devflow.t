@@ -37,8 +37,11 @@ is run_hook($home, 'PreToolUse', { %$write, prompt_id => 'p2' })->{code}, 2, '�
 
 # ---- 이해 확인 단계 ----
 my @confirm = ['이해 확인', "정리: 로그인 기능을 만듭니다.\n이해한 내용이 맞나요?", [['맞아요', '이대로 인터뷰로 넘어갑니다.'], ['고칠 부분 있어요', '다시 정리합니다.']]];
-is run_hook($home, 'PreToolUse', { %{ ask_input(@confirm) }, prompt_id => 'p2' })->{code}, 0, '이해 확인 질문은 통과';
-is phase(), 'confirm', '이해 확인 질문을 보내면 confirm 단계로';
+run_hook($home, 'PreToolUse', { %{ ask_input(@confirm) }, prompt_id => 'p2' });
+is phase(), 'idle', '질문 제목만으로는 흐름을 시작하지 않음';
+is run_hook($home, 'PreToolUse', { tool_name => 'Bash', tool_input => { command => ': dev-flow requirement 로그인' }, prompt_id => 'p2' })->{code}, 0, 'requirement 신호 통과';
+is phase(), 'confirm', 'requirement 신호로 confirm 단계 시작';
+like run_hook($home, 'PostToolUse', { tool_name => 'Bash', tool_input => { command => ': dev-flow requirement 로그인' } })->{json}{hookSpecificOutput}{additionalContext}, qr/표현 맞추기/, '흐름을 시작하면 이해 단계 안내를 바로 줌';
 is run_hook($home, 'PreToolUse', { %$write, prompt_id => 'p2' })->{code}, 2, 'confirm 단계에서는 수정을 막음';
 is run_hook($home, 'PreToolUse', { tool_name => 'Agent', tool_input => {}, prompt_id => 'p2' })->{code}, 2, 'confirm 단계에서는 에이전트도 막음';
 is run_hook($home, 'PreToolUse', { %$bash_ro, prompt_id => 'p2' })->{code}, 0, 'confirm 단계에서도 읽기는 허용';
@@ -46,10 +49,10 @@ like run_hook($home, 'UserPromptSubmit', { prompt_id => 'p3' })->{out}, qr/이�
 
 my $q = $confirm[0][1];
 $r = run_hook($home, 'PostToolUse', answered_input({ $q => '고칠 부분 있어요' }, @confirm));
-like $r->{json}{hookSpecificOutput}{additionalContext}, qr/다시 정리/, '고칠 부분이 있으면 다시 정리하라고 안내';
+like $r->{json}{hookSpecificOutput}{additionalContext}, qr/다시 이해한 내용을 본문에/, '고칠 부분이 있으면 다시 이해해 본문에 쓰라고 안내';
 is phase(), 'confirm', '여전히 confirm 단계';
 $r = run_hook($home, 'PostToolUse', answered_input({ $q => '맞아요' }, @confirm));
-like $r->{json}{hookSpecificOutput}{additionalContext}, qr/인터뷰 단계/, '맞아요를 고르면 인터뷰 안내';
+like $r->{json}{hookSpecificOutput}{additionalContext}, qr/바로 인터뷰를 시작/, '맞아요를 고르면 묻지 않고 바로 인터뷰 시작';
 is phase(), 'interview', 'interview 단계로';
 
 # ---- 인터뷰 단계 ----
@@ -68,7 +71,7 @@ like run_hook($home, 'UserPromptSubmit', { prompt_id => 'p4' })->{out}, qr/현�
 
 my @end = ['인터뷰 종료', '더 정할 것이 없습니다. 인터뷰를 마칠까요?', [['마치기 (추천)', '인터뷰를 끝내고 다음으로 갑니다.'], ['더 물어보기', '모호한 부분을 더 묻습니다.']]];
 like run_hook($home, 'PreToolUse', ask_input(@end))->{err}, qr/분류표를 아직 기록하지/, '분류표가 없으면 종료 질문을 막음';
-my $table = ': dev-flow table 목표=명확 범위=명확 동작=명확 예외=없음 제약=명확 완료기준=명확 기존코드=해당없음';
+my $table = ': dev-flow table 목표=명확 범위=명확 동작=명확 예외=없음 제약=명확 완료기준=명확 기존코드=해당없음 하지않을것=명확';
 is run_hook($home, 'PreToolUse', { tool_name => 'Bash', tool_input => { command => $table }, prompt_id => 'p4' })->{code}, 0, 'table 신호는 인터뷰 단계에서 통과';
 like run_hook($home, 'PostToolUse', { tool_name => 'Bash', tool_input => { command => $table } })->{json}{hookSpecificOutput}{additionalContext},
     qr/모호도 0\.15/, 'table 신호를 기록하고 모호도를 알려 줌';

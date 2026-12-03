@@ -1,5 +1,5 @@
 package Harness::DevFlow::QuestionCheck;
-# 인터뷰 질문이 충분한 설명과 추천안을 갖췄는지 검사합니다.
+# 인터뷰 질문이 추천안과 선택지 설명을 갖췄는지 검사합니다. 자세한 설명은 본문에 쓰므로 질문 창 글은 짧아도 됩니다.
 # 규칙을 바꾸려면 이 클래스만 고치면 됩니다.
 use strict;
 use warnings;
@@ -8,7 +8,7 @@ use Harness::DevFlow::Protocol qw(:all);
 
 sub new {
     my ($class, %a) = @_;
-    return bless { min_question => 15, min_description => 10, %a }, $class;
+    return bless { min_question => 8, min_description => 6, %a }, $class;
 }
 
 # 문제 목록을 돌려줍니다. 비어 있으면 통과입니다.
@@ -22,10 +22,10 @@ sub problems {
         next if $header eq END_HEADER || $header eq CONFIRM_HEADER;
         my $name = length $header ? "\"$header\"" : '(제목 없는 질문)';
         my @opts = ref $q->{options} eq 'ARRAY' ? @{ $q->{options} } : ();
-        push @p, "$name: 왜 정해야 하는지 질문 문장에 설명을 더 써 주세요."
+        push @p, "$name: 질문이 너무 짧습니다. 무엇을 정하는지 알 수 있게 써 주세요."
             if length($q->{question} // '') < $self->{min_question};
         my @short = grep { length($_->{description} // '') < $self->{min_description} } @opts;
-        push @p, "$name: 선택지마다 고르면 어떻게 되는지와 장단점을 description에 써 주세요."
+        push @p, "$name: 선택지마다 고르면 어떻게 되는지 description에 한 줄로 써 주세요. 자세한 설명은 본문에 씁니다."
             if @short;
         my @rec = grep { index($_->{label} // '', $mark) >= 0 || ($_->{label} // '') =~ /\(Recommended\)/ } @opts;
         if (!@rec) {
