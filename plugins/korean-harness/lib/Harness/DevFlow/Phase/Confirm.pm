@@ -24,7 +24,9 @@ EOF
 
 sub guidance {
     my ($self, $ctx, $state) = @_;
-    return "[dev-flow] 지금은 이해 확인 단계입니다. 요구사항: " . $self->title_of($state) . "\n" . $self->rules
+    my $deliverable = ($state->get('kind') // '') eq 'deliverable';
+    return "[dev-flow] 지금은 이해 확인 단계입니다. " . ($deliverable ? "결과물 요청: " : "요구사항: ") . $self->title_of($state) . "\n" . $self->rules
+        . ($deliverable ? "- 결과물 요청이라 인터뷰는 하지 않습니다. 그래서 이해한 내용에 조사 범위, 결과물의 형태와 양식, 목적처럼 서로 다르게 이해할 수 있는 부분까지 적습니다. \"맞아요\"를 받으면 바로 작업합니다.\n" : "")
         . "사용자가 이 요구사항을 그만두거나 전혀 다른 일을 시키면, AskUserQuestion으로 흐름을 끝낼지 확인한 뒤 Bash로 `: dev-flow cancel`을 실행합니다.\n";
 }
 
@@ -44,6 +46,12 @@ sub after_question {
     my $answer = $q->{answer} // '';
     my $r = $self->result;
     if (index($answer, CONFIRM_YES) == 0) {
+        if (($state->get('kind') // '') eq 'deliverable') {
+            $flow->finish($state, $ctx);
+            $r->add_context("[dev-flow] 사용자가 이해한 내용이 맞다고 확인했습니다. 결과물 요청이라 인터뷰는 하지 않습니다. "
+                . "진행 여부를 다시 묻지 말고 확인한 이해대로 바로 작업을 시작합니다.");
+            return $r;
+        }
         $flow->go($state, 'interview');
         $r->add_context("[dev-flow] 사용자가 이해한 내용이 맞다고 확인했습니다. 진행 여부를 다시 묻지 말고 바로 인터뷰를 시작합니다. "
             . "\"이제 모호한 부분을 없애고 요구사항을 구체화하는 인터뷰를 시작합니다\"처럼 한 문장으로 알린 뒤 진행합니다.\n"
