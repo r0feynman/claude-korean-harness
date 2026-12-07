@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>애자일과 Claude 개발 절차</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&family=Noto+Sans+KR:wght@400;500;700&display=swap">
+<style>
+/* VOICE work: 조사 보고서, 결론 먼저, 차분한 본문
+   IDEA 엔지니어링 데이터시트: 절차마다 같은 규격의 흐름도 패널
+   PICTURE 맨 위에는 절차 x 단계 집계표, 각 절차에는 행위자 색으로 칠한 세로 흐름도
+   COLOUR 흰 바탕, 먹색 글자, 코발트 제목 띠, 행위자 4색(사람 산호, Claude 코발트, 서브에이전트 청록, 자동 검사 초록)
+   TYPE Space Grotesk 600 + Noto Sans KR
+   LAYOUT 노트북: 흐름도 왼쪽, 설명 오른쪽. 600px 아래: 제목, 흐름도, 설명 순으로 쌓기 */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#111318,#e8eaf2);--mute:light-dark(#5a6070,#9aa1b5);--rule:light-dark(#d8dce6,#262c40);--zone:light-dark(#eef2ff,#121a33);--strip:light-dark(#1240e0,#1a3bb8);--h:light-dark(#d4422a,#ff8068);--c:light-dark(#1240e0,#8aa5ff);--s:light-dark(#08808a,#4fd3dc);--a:light-dark(#1d8a3a,#64d384)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 "Noto Sans KR",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk","Noto Sans KR",sans-serif;font-weight:600;letter-spacing:-.02em;line-height:1.15;margin:0}
+h1{font-size:clamp(30px,4.4vw,48px);text-wrap:balance}
+h2{font-size:clamp(24px,3vw,32px);margin-bottom:10px}
+h3{font-size:21px}
+a{color:var(--c)}
+p{margin:.5em 0;max-width:72ch}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.top{background:var(--strip);color:#fff}
+.top p{color:#dfe6ff;font-size:17px}
+.top .lead{font-size:clamp(17px,1.8vw,20px);color:#fff;max-width:68ch;margin-top:14px}
+.zone{background:var(--zone)}
+nav.scroll{display:flex;gap:6px;overflow-x:auto;padding:10px max(5vw,16px);border-bottom:1px solid var(--rule);background:var(--bg)}
+nav.scroll a{flex:none;text-decoration:none;color:var(--ink);font-size:14px;padding:8px 12px;border:1px solid var(--rule);border-radius:999px;min-height:40px;display:flex;align-items:center}
+nav.scroll a:hover,nav.scroll a:focus-visible{border-color:var(--c);color:var(--c)}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:5}}
+.legend{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:14px;margin:12px 0 0}
+.legend span{display:inline-flex;align-items:center;gap:7px}
+.legend i{width:14px;height:14px;border-radius:3px;display:inline-block;border:2px solid currentColor}
+.legend .hex{clip-path:polygon(25% 0,75% 0,100% 50%,75% 100%,25% 100%,0 50%);border:0;background:currentColor}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:9px 10px;border-bottom:1px solid var(--rule)}
+th{font-weight:600;font-size:14px;color:var(--mute)}
+.mx th,.mx td{text-align:center;padding:7px 6px;white-space:nowrap}
+.mx th:first-child,.mx td:first-child{text-align:left;position:sticky;left:0;background:var(--bg);white-space:normal;min-width:9.5em}
+.mx thead th{font-size:13px;vertical-align:bottom;line-height:1.3;white-space:normal;min-width:4.6em}
+.mx tr.grp td{background:var(--zone);font-weight:600;text-align:left;font-size:14px;position:static}
+.dot{display:inline-block;width:14px;height:14px;border-radius:50%;border:2px solid var(--c)}
+.dot.f{background:var(--c)}
+.dot.p{background:linear-gradient(90deg,var(--c) 50%,transparent 50%)}
+.dot.n{border-color:var(--rule)}
+.colsum td{font-weight:600;color:var(--c)}
+.proc{border-top:2px solid var(--ink);padding-top:18px;margin-top:40px;display:grid;gap:20px 36px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:860px){.proc{grid-template-columns:minmax(0,1fr) minmax(0,1.1fr)}}
+.meta{font-size:14px;color:var(--mute);margin-top:6px}
+.tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.tags b{font-weight:500;font-size:13px;padding:3px 9px;border-radius:4px;background:var(--zone);color:var(--ink)}
+.fig{position:relative;margin:0}
+.fig svg{display:block;width:100%}
+.fig svg text{paint-order:stroke;stroke:var(--bg);stroke-width:3px}
+.fig svg text.in{stroke:none}
+.loops{list-style:none;padding:0;margin:8px 0 0;font-size:14px}
+.loops li{display:flex;gap:8px;margin:4px 0}
+.loops em{font-style:normal;flex:none;width:22px;height:22px;border-radius:50%;background:var(--ink);color:var(--bg);font-size:13px;display:grid;place-items:center;font-weight:700}
+.why h4,.src h4{font-size:15px;margin:14px 0 4px;font-family:"Space Grotesk","Noto Sans KR",sans-serif}
+.why ul{margin:0;padding-left:1.2em}
+.why li{margin:5px 0}
+.src{font-size:14px}
+.src a{overflow-wrap:anywhere}
+.k{font-size:13px;font-weight:700;padding:2px 7px;border-radius:4px;margin-right:4px;white-space:nowrap}
+.k.f{background:color-mix(in srgb,var(--a) 16%,var(--bg));color:var(--a)}
+.k.o{background:color-mix(in srgb,var(--h) 14%,var(--bg));color:var(--h)}
+.k.v{background:color-mix(in srgb,var(--s) 14%,var(--bg));color:var(--s)}
+.need td:nth-child(3){white-space:nowrap}
+.st{font-weight:700;font-size:13px;padding:2px 8px;border-radius:4px}
+.st.y{background:color-mix(in srgb,var(--a) 16%,var(--bg));color:var(--a)}
+.st.p{background:color-mix(in srgb,var(--c) 14%,var(--bg));color:var(--c)}
+.st.n{background:color-mix(in srgb,var(--h) 14%,var(--bg));color:var(--h)}
+.note{font-size:14px;color:var(--mute)}
+.bars{display:grid;gap:9px;max-width:920px}
+.bar{display:grid;grid-template-columns:minmax(0,17em) minmax(0,1fr) 3.2em;gap:12px;align-items:center;font-size:15px}
+.bar i{display:block;height:20px;border-radius:3px;background:var(--c)}
+.bar.q i{background:var(--mute)}
+.bar b{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+@media(max-width:600px){.bar{grid-template-columns:minmax(0,1fr) 3em;gap:4px 8px}.bar span{grid-column:1/-1}}
+.two{display:grid;gap:24px 40px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:860px){.two{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+code{font-size:.92em;background:var(--zone);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:6.5em;margin-inline-start:-7em;color:var(--mute);font-size:12.5px}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band top">
+<div class="wrap">
+<h1>애자일과 Claude 개발 절차 조사</h1>
+<p class="lead">애자일 팀은 스프린트와 데일리 같은 의식은 대체로 그대로 두고, Claude를 세 자리에 넣었습니다. 백로그 항목을 Claude에게 넘기는 <strong>입구</strong>, 테스트와 커밋 시점에 자동으로 막는 <strong>관문</strong>, 회고에서 배운 것을 규칙으로 되돌리는 <strong>출구</strong>입니다. Claude로 개발하는 개인 절차는 의식을 거의 버리고 XP의 기술 실천과 Definition of Done만 남겼는데, 남은 요소는 사람의 약속이 아니라 자동 검사로 바뀌었습니다. 우리 하네스에 필요한 것도 이 입구, 관문, 출구입니다.</p>
+<p>조사일 2026-12-07 · 우리 하네스(claude-korean-harness)의 구현 절차를 설계하기 위한 자료입니다.</p>
+</div>
+</header>
+
+<nav class="scroll" aria-label="절차 바로가기">
+<a href="#summary">한눈에 보기</a><a href="#agile">애자일 표준</a><a href="#agile-claude">애자일 + Claude 사례</a><a href="#anthropic">Anthropic 절차</a><a href="#community">실무자 절차</a><a href="#map">애자일 요소의 변화</a><a href="#harness">하네스에 필요한 것</a><a href="#limits">조사 한계</a>
+</nav>
+
+<section class="band" id="summary">
+<div class="wrap">
+<h2>절차마다 어떤 단계를 두는가</h2>
+<p>이 페이지에서 다룬 절차를 9개 공통 단계에 맞춰 표시했습니다. 꽉 찬 원은 그 단계를 명시적으로 두는 것이고, 반쯤 찬 원은 약하게나 선택적으로 두는 것입니다. 맨 아래 줄은 그 단계를 둔 절차의 수입니다.</p>
+<div class="scroll"><table class="mx" id="matrix"></table></div>
+<div class="legend" aria-label="흐름도 색 안내">
+<span style="color:var(--h)"><i></i>사람</span>
+<span style="color:var(--c)"><i></i>Claude(메인 세션)</span>
+<span style="color:var(--s)"><i></i>서브에이전트·다른 세션</span>
+<span style="color:var(--a)"><i></i>자동 검사(테스트, 훅, CI)</span>
+<span style="color:var(--ink)"><i class="hex"></i>관문: 조건을 넘어야 다음으로</span>
+</div>
+<p class="note">흐름도의 번호 원은 되돌아가는 고리입니다. 고리의 내용은 흐름도 아래 목록에 같은 번호로 적었습니다. 표기: <span class="k f">사실</span>은 원문에서 확인한 내용, <span class="k o">의견</span>은 저자의 주장이나 자체 보고, <span class="k v">업체 자료</span>는 제품을 파는 회사의 자료입니다.</p>
+</div>
+</section>
+
+<section class="band zone" id="agile">
+<div class="wrap">
+<h2>1. 애자일 표준 절차</h2>
+<p>애자일은 두 고리가 겹친 구조입니다. 바깥 고리(스크럼)는 계획, 매일 점검, 리뷰, 회고를 반복하고, 안쪽 고리(XP)는 테스트, 구현, 리팩터, 통합을 반복합니다. 칸반은 고정 주기 대신 진행 중인 일의 양(WIP)을 제한해 흐름을 관리합니다.</p>
+<div id="g-agile"></div>
+</div>
+</section>
+
+<section class="band" id="agile-claude">
+<div class="wrap">
+<h2>2. 애자일에 Claude를 적용한 사례</h2>
+<p>애자일로 일하는 팀과 개인이 Claude를 어느 단계에 어떻게 끼워 넣었는지 보여 주는 사례입니다. 먼저 팀들이 의식을 얼마나 바꿨는지부터 보면, 의식을 바꾼 팀은 적고 일의 무게가 작성에서 검토로 옮겨 갔습니다.</p>
+<figure class="survey" style="margin:22px 0 0">
+<div class="bars" id="survey"></div>
+<figcaption class="note">개발팀 52곳 설문, 2026년 9~10월. Easy Agile "State of Agentic Engineering 2026" (Jira용 애자일 앱을 파는 회사의 <span class="k v">업체 자료</span>). <a href="https://www.easyagile.com/blog/state-of-agentic-engineering-2026">원문</a></figcaption>
+</figure>
+<div class="two" style="margin-top:26px">
+<div><h3>Claude가 들어간 세 자리</h3><p><strong>입구</strong>: 이슈와 수용 기준을 그대로 Claude 입력으로 씁니다(@claude 멘션, Linear·Jira 담당자 칸). <strong>관문</strong>: 실패 테스트가 먼저 있어야 구현하고, 테스트가 통과해야 커밋합니다. <strong>출구</strong>: 회고를 작업 단위로 줄이고, 배운 것을 CLAUDE.md, 훅, 리뷰 에이전트로 남깁니다.</p></div>
+<div><h3>지시보다 관문</h3><p>CLAUDE.md에 "TDD 먼저"를 적어 두었을 때는 10개 기능 중 4개에서만 지켜졌고, 같은 규칙을 훅으로 막자 10개 중 9개에서 지켜졌습니다(Ken Imoto의 개인 측정). 순서 규칙은 글이 아니라 관문으로 둬야 한다는 가장 직접적인 근거입니다.</p></div>
+</div>
+<div id="g-agile-claude"></div>
+</div>
+</section>
+
+<section class="band zone" id="anthropic">
+<div class="wrap">
+<h2>3. Anthropic이 권하거나 쓰는 절차</h2>
+<p>Anthropic 공식 문서와 Anthropic 사람들이 공개한 작업 방식입니다. 공통점은 계획을 글로 남기고, 사람 대신 자동 검사가 완료를 판정하게 하는 것입니다.</p>
+<div id="g-anthropic"></div>
+</div>
+</section>
+
+<section class="band" id="community">
+<div class="wrap">
+<h2>4. 실무자와 커뮤니티의 절차</h2>
+<p>개발자들이 직접 만들어 공개한 절차입니다. 효과를 대조군과 비교해 측정한 자료는 하나도 없고, 있는 것은 저자 본인의 사례와 비용 수치뿐입니다.</p>
+<div id="g-community"></div>
+<h3 style="margin-top:44px">짧게 덧붙이는 개인 실무자</h3>
+<div class="scroll"><table class="stack">
+<thead><tr><th>누가</th><th>흐름</th><th>왜</th></tr></thead>
+<tbody>
+<tr><td>Addy Osmani (2026-01)</td><td>명세 먼저("15분짜리 waterfall") → 작은 작업 목록 → 한 번에 하나 → 작업마다 테스트 → 다른 모델이나 세션으로 교차 리뷰 → 작은 단계마다 커밋</td><td><span class="k o">의견</span>한꺼번에 생성하면 여러 사람이 말없이 짠 듯한 코드가 나옵니다. 설명할 수 없는 코드는 커밋하지 않습니다. <a href="https://addyosmani.com/blog/ai-coding-workflow/">원문</a></td></tr>
+<tr><td>Mitchell Hashimoto (2026-02)</td><td>채팅 버리기 → 내 작업을 에이전트로 재현 → 퇴근 전 30분 위임 → 확실한 일만 위임 → harness engineering → 늘 에이전트 하나 돌리기</td><td><span class="k f">사실</span>에이전트가 실수할 때마다 AGENTS.md를 고치거나 검사 도구를 만들어 재발을 막습니다. <a href="https://mitchellh.com/writing/my-ai-adoption-journey">원문</a></td></tr>
+<tr><td>Armin Ronacher (2025-06)</td><td>절차보다 환경: 빠르고 오류가 분명한 도구, 로그를 파일로, 핵심 명령은 Makefile에, 복잡해지기 직전에 리팩터링</td><td><span class="k o">의견</span>병렬 작업의 공유 상태 문제는 아직 풀지 못했다고 밝혔습니다. <a href="https://lucumr.pocoo.org/2025/6/12/agentic-coding/">원문</a></td></tr>
+<tr><td>Anthropic 데이터 사이언스 팀 (2025-07)</td><td>"slot machine": 상태를 커밋 → 30분 자율 작업 → 결과를 받아들이거나 처음부터 다시</td><td><span class="k f">사실</span>틀린 결과와 씨름하는 것보다 새로 시작하는 편이 낫다고 봅니다. <a href="https://claude.com/blog/how-anthropic-teams-use-claude-code">원문</a></td></tr>
+<tr><td>Anthropic 제품 개발 팀 (2025-07)</td><td>주변 기능은 자율 고리(작성 → 테스트 → 반복)로 80%를 만들고 사람이 마무리, 핵심 로직은 상세 프롬프트를 주고 실시간 감독</td><td><span class="k f">사실</span>비동기로 맡길 일과 감독할 일을 구분하는 것이 요령이라고 합니다. <a href="https://claude.com/blog/how-anthropic-teams-use-claude-code">원문</a></td></tr>
+</tbody></table></div>
+</div>
+</section>
+
+<section class="band zone" id="map">
+<div class="wrap">
+<h2>5. 애자일 요소는 어떻게 바뀌었나</h2>
+<p>애자일의 각 요소가 Claude로 개발하는 절차에서 살아남았는지, 바뀌었는지, 사라졌는지 정리했습니다.</p>
+<div class="scroll"><table class="stack" id="maptable">
+<thead><tr><th>애자일 요소</th><th>Claude 절차에서</th><th>바뀐 모습</th><th>근거</th></tr></thead>
+<tbody></tbody></table></div>
+</div>
+</section>
+
+<section class="band" id="harness">
+<div class="wrap">
+<h2>6. 우리 하네스에 필요한 것</h2>
+<p>조사에서 여러 절차가 공통으로 둔 요소를 우리 하네스의 현재 상태와 비교했습니다. "있음"은 이미 훅으로 강제하는 것, "일부"는 비슷한 기능이 있지만 모자란 것, "없음"은 새로 만들어야 하는 것입니다. 위에서부터 근거가 많은 순서입니다.</p>
+<div class="scroll"><table class="stack need" id="needtable">
+<thead><tr><th>필요한 요소</th><th>근거가 된 절차</th><th>지금 하네스</th><th>만들 때 할 일</th></tr></thead>
+<tbody></tbody></table></div>
+<div class="two" style="margin-top:28px">
+<div>
+<h3>훅으로 강제할 것</h3>
+<p>예외가 없어야 하는 규칙만 훅으로 둡니다(Anthropic 공식 문서의 원칙). 계획 승인 전 편집 금지, 테스트를 고쳐 통과시키기 금지, 증거 없는 완료 선언 금지, 동시 실행 상한, main 직접 커밋 금지, 사람이 하는 머지가 여기에 해당합니다.</p>
+</div>
+<div>
+<h3>지침으로 둘 것</h3>
+<p>작업을 나누는 크기, 리뷰에서 스타일을 건너뛰는 것, 교차 리뷰에 쓸 모델처럼 상황에 따라 판단이 필요한 것은 CLAUDE.md나 스킬에 둡니다. 강제 규칙이 많아지면 대부분은 선호일 가능성이 크다는 경고가 있습니다.</p>
+</div>
+</div>
+</div>
+</section>
+
+<section class="band zone" id="limits">
+<div class="wrap">
+<h2>조사 방법과 한계</h2>
+<ul>
+<li>조사 에이전트 4개가 애자일 표준, 애자일에 Claude를 적용한 사례, Anthropic 절차, 실무자 절차를 나눠 원문을 직접 열어 확인했습니다. 열지 못한 자료는 "확인 못 함"으로 남겼습니다.</li>
+<li>열지 못한 것: Boris Cherny의 X 원문(접속 거부, 기사와 사본으로 확인), Kent Beck의 XP 원서, Thoughtworks Radar Vol.35 PDF, superpowers의 하위 참고 문서, GSD의 계획 재시도 한도. The Pragmatic Engineer 기사의 유료 구간, Reddit r/agile 원문, Every의 8단계 확장판, Linear와 Jira에서 보드 상태가 바뀌는 방식도 확인하지 못했습니다.</li>
+<li>효과 수치는 대부분 저자의 자체 보고입니다. 대조군이 있는 측정은 Claude Code 팀의 채점자 분리(과제 성공률 최대 10점 상승)와 위험 등급 도입(되돌림 40% 넘게 감소) 정도이고, 이것도 Anthropic 자사 자료입니다.</li>
+<li>GSD는 권한 확인을 모두 끄는 실행 방식(<code>--dangerously-skip-permissions</code>)을 전제로 합니다. 절차는 참고하되 이 실행 방식은 따르지 않는 것이 좋습니다.</li>
+<li>이전 조사 보고서 두 편(git 활용, AI 보조 개발)과 겹치는 내용은 줄였습니다. 같은 폴더의 01, 02 문서를 함께 보면 됩니다.</li>
+</ul>
+</div>
+</section>
+
+<script>
+{
+const COLS=['요구 정리(질문)','명세 문서','계획 승인','한 번에 하나','테스트 먼저','자동 검증 관문','독립 리뷰','사람 승인·머지','회고→규칙'];
+const A={h:'사람',c:'Claude',s:'서브에이전트',a:'자동 검사'};
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const P=[
+/* ---------- 1. 애자일 표준 ---------- */
+{g:'agile',name:'스크럼 (Scrum Guide 2020)',who:'Ken Schwaber, Jeff Sutherland',date:'2020-11',tags:['경험주의','고정 길이 스프린트','DoD'],m:'121201211',
+s:[['백로그 정제','h','항목을 작게, 명확하게'],['Sprint Planning','h','Why·What·How, Sprint Goal 합의'],['스프린트 실행','h','한 달 이하, 품질은 낮추지 않음'],['Daily Scrum','h','15분, 다음 날 계획 조정'],['Definition of Done 충족?','a','유일한 필수 약속',1],['Sprint Review','h','이해관계자와 결과 점검'],['Retrospective','h','사람·도구·DoD 자체를 개선']],
+l:[[3,2,'매일: 다음 날 실행으로'],[4,0,'DoD 미충족: 보여 주지도 못하고 백로그로'],[6,1,'다음 스프린트 계획으로 (공백 없음)'],[2,1,'Sprint Goal이 쓸모없어지면 PO가 취소하고 다시 계획']],
+why:[['f','경험주의의 세 기둥(투명성, 점검, 적응)을 일어나게 하려고 이벤트가 있습니다. 이벤트를 빼면 점검과 적응의 기회를 잃습니다.'],['f','Definition of Done은 Increment에 대한 공식 약속입니다. Definition of Ready는 Scrum Guide에 없습니다.'],['f','회고는 사람과 프로세스뿐 아니라 DoD 자체도 점검합니다. 절차를 고치는 단계가 절차 안에 들어 있습니다.']],
+src:[['Scrum Guide 2020','https://scrumguides.org/scrum-guide.html'],['Agile Manifesto 원칙','https://agilemanifesto.org/principles.html']]},
+{g:'agile',name:'칸반 (Kanban Guide)',who:'Daniel Vacanti, Yuval Yeret 등',date:'2020, 최신 v2025.5',tags:['WIP 제한','당김 방식','흐름 지표'],m:'000102201',
+s:[['대기열','h','시작점 이전의 일'],['WIP에 여유가 있나?','a','여유가 있을 때만 당김',1],['일 하나 당기기','h','새 일 시작'],['상태별 정책 충족?','a','명시적 정책을 넘어야 다음 상태',1],['완료','h','끝점'],['흐름 지표 점검','h','WIP, 처리량, 나이, 사이클 타임']],
+l:[[1,0,'여유가 없으면 새 일을 시작하지 않고 기다림'],[5,1,'사이클 타임이 길면 먼저 WIP 한도를 낮춤'],[3,2,'나이가 목표(SLE)에 가까운 항목을 우선 처리']],
+why:[['f','정해진 이벤트나 역할 없이 가치 흐름을 개선하는 전략입니다. 지금 하는 방식에서 시작해 조금씩 고칩니다.'],['f','WIP를 제한하면 당김 시스템이 됩니다. 일을 많이 벌이지 않아 끝나는 속도가 빨라집니다.'],['f','스크럼과 함께 쓸 때는 데일리에서 보드를 보며 막힌 일과 오래된 일을 찾습니다.']],
+src:[['Kanban Guide','https://kanbanguides.org/english/'],['Kanban Guide for Scrum Teams','https://www.scrum.org/resources/online-kanban-guide-scrum-teams']]},
+{g:'agile',name:'XP 안쪽 고리 (TDD와 지속적 통합)',who:'Kent Beck, Martin Fowler 정리',date:'1990년대 후반, TDD 글 2023 개정',tags:['TDD','리팩터링','CI','작은 릴리스'],m:'200111200',
+s:[['테스트 목록 작성','h','만들 동작을 목록으로'],['Red: 실패하는 테스트','h','실패를 눈으로 확인'],['Green: 통과할 만큼만','h','최소한의 구현'],['Refactor','h','동작은 그대로, 구조만 개선'],['CI 통합: 빌드 통과?','a','하루 1회 이상, 약 10분 빌드',1],['작은 릴리스','h','메인라인은 늘 출시 가능']],
+l:[[3,1,'다음 테스트로 (새 아이디어는 목록에 추가)'],[4,3,'빌드가 깨지면 최우선으로 고치거나 되돌림(revert)']],
+why:[['f','테스트를 먼저 쓰면 모든 코드가 테스트로 덮이고, 사용법을 먼저 생각하게 되어 인터페이스가 분리됩니다.'],['f','Fowler는 TDD에서 가장 흔한 실패를 리팩터 단계를 건너뛰는 것으로 봅니다.'],['f','통합을 자주 하면 문제를 일찍, 작게 찾습니다. 메인라인이 늘 출시 가능하므로 릴리스는 기술 문제가 아니라 비즈니스 결정이 됩니다.']],
+src:[['Fowler: Test Driven Development','https://martinfowler.com/bliki/TestDrivenDevelopment.html'],['Fowler: Continuous Integration','https://martinfowler.com/articles/continuousIntegration.html'],['Fowler: Extreme Programming','https://martinfowler.com/bliki/ExtremeProgramming.html']]},
+/* ---------- 2. 애자일 + Claude ---------- */
+{g:'agile-claude',name:'Claude Code 팀: 그때그때 계획과 Claude 우선 리뷰',who:'Fiona Fung (Anthropic Claude Code·Cowork 엔지니어링 디렉터)',date:'2026-06-03',tags:['JIT 계획','dogfooding','Claude 1차 리뷰'],m:'020000110',
+s:[['문제 정의, JIT 계획','h','짧은 의도, 로드맵 대신'],['맥락 수집','c','Claude가 먼저 답함'],['프로토타입','c','사람과 함께'],['사내 사용자에게 배포','h','dogfooding'],['피드백이 좋은가?','h','',1],['Claude 1차 리뷰','c','스타일, 린트, 버그, 테스트'],['사람 리뷰','h','법무, 보안 경계, 제품 감각',1]],
+l:[[4,2,'피드백을 받으면 프로토타입 수정'],[6,5,'지적이 있으면 Claude가 수정']],
+why:[['o','코딩 비용이 낮아지자 6개월 로드맵이 3개월 만에 낡았다고 합니다.'],['f','팀마다 데일리, 계획 의식, 트리아지를 직접 정하고, "의미 없는 절차는 없애라"를 명시 규칙으로 둡니다.'],['f','신규 엔지니어가 첫 주에 실제 코드를 배포하고, 약 4개월 동안 Claude 없이 만든 커밋이 없었습니다.'],['o','처리량을 성공으로 착각하지 말라고 경고합니다.']],
+keep:'스크럼의 고정 계획과 리뷰 의식 대신 그때그때 계획과 프로토타입 피드백을 씁니다. 리뷰는 Claude가 먼저 하고, 사람은 전문성이 필요한 곳만 봅니다.',
+src:[['Running an AI-native engineering org','https://claude.com/blog/running-an-ai-native-engineering-org']]},
+{g:'agile-claude',name:'Bun: 이슈 자동 처리와 테스트 증거 관문',who:'Bun (Jarred Sumner, Anthropic 소속)',date:'2026-07-28 기사',tags:['이슈 자동 처리','실패→통과 테스트 필수'],m:'000111110',
+s:[['이슈 접수','h',''],['재현 시도','s','에이전트'],['수정 PR 작성','s',''],['실패→통과 테스트가 있나?','a','없으면 자동 거절',1],['린터, Claude 리뷰, CodeRabbit','a','에이전트끼리 지적과 수정',1],['머지','h','']],
+l:[[3,2,'테스트가 없으면 PR 거절, 다시 작성'],[4,2,'지적이 있으면 수정']],
+why:[['f','PR에는 패치가 없으면 실패하고 패치가 있으면 통과하는 테스트가 들어 있어야 합니다. 이 테스트가 수정의 증거입니다.'],['f','엔지니어 한 명이 에이전트 3~10개를 병렬로 돌립니다. Rust 재작성은 11일, 에이전트 64개를 썼고 시간의 약 85%가 구현이 아니라 검증에 들었습니다.'],['o','위험이 낮은 PR은 몇 달 안에 자동 머지될 것으로 봅니다.']],
+keep:'XP의 테스트 먼저를 "패치 전에는 실패, 패치 후에는 통과"라는 PR 관문으로 바꿨습니다.',
+src:[['The Pragmatic Engineer: Inside Anthropic (유료, 공개 부분만 확인)','https://newsletter.pragmaticengineer.com/p/inside-anthropic']]},
+{g:'agile-claude',name:'이슈 트래커에서 Claude에게 위임 (@claude, Linear, Jira)',who:'Anthropic, Linear, Atlassian 공식 문서',date:'2026',tags:['백로그 = Claude 입력','에이전트 담당자','계획과 구현 분리'],m:'012102210',
+s:[['스토리 작성','h','수용 기준 포함'],['위임','h','@claude, 담당자 칸, 자동화 규칙'],['조사·계획만 요청했나?','h','Linear: "proceed" 전에는 구현 안 함',1],['구현','c','클라우드 샌드박스, 드래프트 PR'],['검증 자료 첨부','c','스크린샷, 녹화, 진행 댓글'],['사람 검토','h','',1],['머지','h','기존 권한과 리뷰 규칙']],
+l:[[2,2,'"proceed"라고 답할 때까지 계획만'],[5,3,'PR 댓글로 수정을 지시하면 다시 구현']],
+why:[['f','GitHub Action은 실행한 사람의 쓰기 권한과 봇 여부를 확인합니다. 봇이 Claude를 반복 호출하는 고리를 막으려는 것입니다.'],['f','--max-turns, 워크플로 타임아웃, 동시 실행 제한, 이슈 템플릿을 권합니다. Linear는 잘 다듬은 이슈만 위임하라고 합니다.'],['v','Atlassian은 티켓에서 프롬프트를 다시 만들 필요가 없다는 점을 내세웁니다. 인용한 연구는 AI 사용률이 90%여도 생산성 향상이 10~15%에서 멈췄다고 합니다.']],
+keep:'백로그 항목과 수용 기준을 그대로 Claude 입력으로 쓰고, 보드의 담당자 칸에 에이전트를 넣습니다. 보드 상태가 어떻게 바뀌는지는 문서에 없습니다.',
+src:[['Claude Code GitHub Actions','https://code.claude.com/docs/en/github-actions'],['Linear cloud coding agent','https://linear.app/docs/linear-cloud-coding-agent'],['Claude Agent for Jira','https://www.atlassian.com/blog/company-news/claude-agent-for-jira']]},
+{g:'agile-claude',name:'Doctolib: 티켓 → 원격 에이전트 → 위험 기반 리뷰',who:'Doctolib (직원 약 900명)',date:'2026년 1~9월 수치',tags:['원격 에이전트','위험 기반 리뷰'],m:'020201110',
+s:[['변경 요청','h','엔지니어, PM, 디자이너'],['계획','c','plan mode로 작업 분해'],['구현과 PR','c','GitHub Actions에서 headless'],['위험 평가 리뷰','s','개인정보, 보안 등 다중 에이전트',1],['승인 후 머지','h','',1],['배포 후 전체 검사','a',''],['문서 자동 갱신','a','예약 작업']],
+l:[[3,2,'리뷰 댓글을 에이전트가 처리']],
+why:[['v','문서, 테스트, PR 리뷰, 기술 부채 같은 반복 작업부터 시작했고, 엔지니어 30명 파일럿 뒤 전사로 넓혔습니다.'],['v','엔지니어당 PR이 47% 늘고 변경 리드타임이 25% 줄었다고 합니다. 원격 에이전트가 전체 PR의 10%를 만듭니다.'],['v','코드 작성에 쓰는 시간이 40~45%에서 약 20%로 줄었다는 내부 추정이 있습니다.']],
+keep:'백로그 티켓을 원격 에이전트가 처리하고, 줄 단위 리뷰 대신 위험도에 따라 검토 강도를 정합니다. PM과 디자이너도 직접 변경을 요청합니다.',
+src:[['Claude 고객 사례: Doctolib','https://claude.com/customers/doctolib']]},
+{g:'agile-claude',name:'CCPM: PRD → 에픽 → GitHub Issues → 병렬 에이전트',who:'Automaze (오픈소스, MIT)',date:'날짜 표기 없음',tags:['백로그 계층','GitHub Issues','명령어 데일리'],m:'111102020',
+s:[['브레인스토밍','c','문제, 사용자, 성공 기준, 범위 밖'],['PRD 승인','h','',1],['PRD → 에픽','c','아키텍처 결정'],['태스크 분해','c','수용 기준, 추정, 의존, 병렬 표시'],['GitHub Issues로 동기화','a','에픽과 하위 이슈, worktree'],['병렬 구현','s','이슈마다 작업 흐름'],['standup, blocked 확인','a','LLM 없이 스크립트가 보고'],['에픽 머지','c','테스트 후 머지와 정리']],
+l:[[6,5,'막힌 이슈를 다시 진행']],
+why:[['o','이슈를 단일 기준으로 두면 사람과 에이전트가 같은 곳을 보고 일할 수 있다고 봅니다.'],['f','에픽당 태스크는 기본 10개 이하이고, 태스크마다 depends_on, parallel, conflicts_with를 적어 병렬 여부를 정합니다.'],['v','맥락 전환 손실 89% 감소, 버그 75% 감소를 주장하지만 측정 방법은 밝히지 않았습니다.']],
+keep:'백로그 계층(PRD, 에픽, 태스크)을 파일과 GitHub Issues로 옮겼고, 데일리를 명령어로 바꿨습니다.',
+src:[['automazeio/ccpm README','https://github.com/automazeio/ccpm']]},
+{g:'agile-claude',name:'Every: Compound Engineering',who:'Every (Kieran Klaassen)',date:'날짜 없음, 2026년 확장판 있음',tags:['작업 단위 회고','명시 승인','P1~P3 리뷰'],m:'211201111',
+s:[['Plan: 조사와 계획','c','docs/plans/'],['계획 명시 승인','h','침묵은 승인이 아님',1],['Work: worktree에서 구현','c','변경마다 테스트, 린트, 타입'],['검사 통과?','a','',1],['Review: 리뷰 에이전트 여럿','s','P1~P3 할 일 목록'],['P1이 남았나?','h','/triage로 사람이 판정',1],['Compound: 배운 것 기록','s','CLAUDE.md, 새 리뷰 에이전트'],['다음엔 자동으로 잡히나?','h','',1]],
+l:[[3,2,'실패하면 다시 구현'],[5,2,'남은 항목이 있으면 다시 작업'],[7,6,'"아니오"면 더 고침'],[2,0,'계획에 빈틈이 있으면 추측하지 않고 표시']],
+why:[['o','첫 시도의 결과물은 대부분 버려진다고 보고, 엔지니어 시간의 80%는 계획과 리뷰에 써야 한다고 봅니다.'],['o','리뷰 에이전트를 만드는 데 1시간을 쓰면 1년에 리뷰 10시간이 절약된다고 주장합니다.'],['f','작업이 끝날 때마다 "다음에 시스템이 이걸 자동으로 잡을까?"를 묻고, "예"라고 답할 수 있어야 끝냅니다.']],
+keep:'회고를 스프린트 끝이 아니라 작업 단위마다 하는 Compound 단계로 바꿨습니다. 배운 것은 규칙과 리뷰 에이전트로 남깁니다.',
+src:[['Compound Engineering 가이드','https://every.to/guides/compound-engineering']]},
+{g:'agile-claude',name:'Abnormal AI: 커밋 관문 훅과 로그 기반 회고',who:'Abnormal AI 개발 도구 팀 (Shrivu Shankar)',date:'2025-11-02',tags:['커밋 시점 관문','로그 기반 회고'],m:'010001011',
+s:[['계획','c','사내 도구가 형식·보안 규칙 강제'],['구현','c','쓰는 중간에는 막지 않음'],['git commit 시도','c',''],['테스트 통과 표시 파일이 있나?','a','PreToolUse 훅',1],['PR: 사람 승인 2명','h','AI가 연 PR',1],['Claude 로그 정기 검토','h','흔한 실수, bash 오류'],['CLAUDE.md, 사내 CLI 개선','h','13KB, 상한 약 25KB']],
+l:[[3,1,'없으면 커밋 차단, 테스트하고 고치기'],[6,0,'다음 작업에 반영']],
+why:[['o','쓰는 도중에 막으면 에이전트가 혼란스러워한다고 봅니다. 그래서 최종 결과를 커밋 시점에 한 번 검사합니다.'],['f','CLAUDE.md에는 엔지니어 약 30% 이상이 쓰는 도구만 적고, 도구마다 토큰 예산을 줍니다.'],['f','회고를 에이전트 로그 분석으로 바꿔, 버그가 CLAUDE.md와 사내 CLI 개선으로 이어지게 했습니다.']],
+keep:'Definition of Done을 커밋 관문 훅으로 강제하고, 회고를 에이전트 로그 분석으로 바꿨습니다.',
+src:[['How I use every Claude Code feature','https://blog.sshh.io/p/how-i-use-every-claude-code-feature']]},
+{g:'agile-claude',name:'TDD를 훅으로 강제 (Ken Imoto, TDD Guard)',who:'Ken Imoto (개인), nizos/tdd-guard',date:'2026 추정',tags:['TDD 강제 훅','우회 기록'],m:'000111001',
+s:[['기능 요청','h',''],['실패하는 테스트 작성','c',''],['소스 수정 시도','c',''],['대응 테스트가 실패 중인가?','a','Write·Edit PreToolUse 훅',1],['구현','c','테스트가 요구하는 만큼만'],['리팩터 예외','c','우회 주석, 모두 기록'],['우회 기록 주간 검토','h','']],
+l:[[3,1,'조건이 안 맞으면 차단: 실패 테스트부터'],[6,1,'다음 기능으로']],
+why:[['f','CLAUDE.md에 "TDD First"를 적어 두었는데도 10개 기능 중 6개에서 소스가 테스트보다 먼저 커밋됐습니다. 훅을 넣은 뒤에는 10개 중 9개에서 테스트가 먼저였습니다(개인 측정).'],['f','우회는 첫 주 22회에서 둘째 주 4회로 줄었습니다.'],['f','저자는 훅이 순서만 강제하고 테스트의 질은 보장하지 않는다고 한계를 적었습니다.']],
+keep:'XP의 테스트 먼저를 CLAUDE.md 지시에서 훅 차단으로 옮겼습니다.',
+src:[['I told Claude Code to do TDD (dev.to)','https://dev.to/kenimo49/i-told-claude-code-to-do-tdd-it-wrote-the-test-after-the-code-6-out-of-10-times-31kd'],['nizos/tdd-guard','https://github.com/nizos/tdd-guard']]},
+{g:'agile-claude',name:'Pairty: 에이전트가 운영하는 주간 스크럼',who:'Pairty (Lance Ennen, 소규모 창업팀)',date:'2026-04-03',tags:['주간 스크럼','WIP 1','실험 단계'],m:'012111111',
+s:[['운영 프롬프트 17개 읽기','c','사업, 절차, 기술 규칙'],['조사와 계획','c','DoD 칸이 있는 계획'],['계획 승인','s','AI 이해관계자 페르소나 4개',1],['TDD 구현','c','Trello Present 열은 WIP 1'],['PR: QA 리뷰, 사람 리뷰','h','인증, 지갑, 금융은 사람 필수',1],['데모 녹화, 비동기 데일리','a','E2E 테스트 녹화'],['주간 회고','h','금요일']],
+l:[[2,1,'우려가 나오면 다시 계획'],[6,1,'다음 주 계획으로 (월요일)']],
+why:[['o','에이전트는 세션 사이에 기억이 없으므로, 버전 관리되는 문서와 프롬프트가 팀 문화 역할을 한다고 봅니다.'],['f','첫 스프린트를 아직 마치지 못한 실험 단계이고 성과 수치는 없습니다. 테스트 커버리지는 5%입니다.'],['f','저자는 컨설팅 홍보 이해관계가 있습니다.']],
+keep:'스크럼 의식은 유지하되 데일리는 비동기 문서, 데모는 E2E 테스트 녹화, 추정은 S/M/L 크기로 바꿨습니다.',
+src:[['Rethinking agile for AI engineering teams','https://www.lanceennen.com/blog/rethinking-agile-for-ai-engineering-teams']]},
+{g:'agile-claude',name:'Kent Beck: Augmented Coding',who:'Kent Beck (XP 창시자)',date:'2025-06-25',tags:['XP 그대로','plan.md 테스트 목록','Tidy First'],m:'012111000',
+s:[['plan.md에 테스트 목록','h','AI와 함께'],['"go"','h',''],['Red: 다음 테스트 하나','c','실패 확인'],['Green: 통과할 만큼만','c','모든 테스트 통과, 경고 없음'],['정리 (Tidy First)','c','구조와 동작 변경은 다른 커밋'],['경고 신호가 보이나?','h','반복, 요청 안 한 기능, 테스트 삭제',1]],
+l:[[5,2,'없으면 다음 테스트로'],[5,1,'보이면 멈추고 사람이 다음 테스트를 지정']],
+why:[['o','vibe coding과 달리 코드를 신경 쓰는 것이 핵심이고, 사람은 시간당 더 중대한 결정을 내리게 된다고 봅니다.'],['f','B+ 트리를 약 4주 동안 만들었습니다. 정확성과 성능은 만족했지만 코드 품질(우발적 복잡도)은 불만족이었습니다.'],['f','복잡도가 쌓여 두 번 멈추자, Python으로 먼저 만들고 Rust로 옮기는 우회로를 택했습니다.']],
+keep:'XP 그 자체입니다: TDD, 작은 단계, 리팩터링 분리, 테스트 목록. 사람은 감시와 다음 테스트 지정을 맡습니다.',
+src:[['Augmented Coding: Beyond the Vibes','https://newsletter.kentbeck.com/p/augmented-coding-beyond-the-vibes']]},
+{g:'agile-claude',name:'BMAD Method: 스크럼 역할을 에이전트로',who:'bmad-code-org (별 약 5만 6천)',date:'2025-04 ~ v7.2',tags:['PO·SM 에이전트','스토리 단위','QA 게이트'],m:'111101111',
+s:[['분석 (선택)','s','Analyst: 프로젝트 개요'],['PRD','s','PM: 요구사항, 에픽, 스토리'],['아키텍처','s','Architect'],['문서 정합성 점검','s','PO 체크리스트',1],['다음 스토리 초안','s','SM: 이전 스토리 메모를 읽음'],['스토리 승인','h','',1],['구현','s','Dev: 작업을 순서대로'],['QA 게이트','s','PASS / CONCERNS / FAIL / WAIVED',1]],
+l:[[3,1,'맞지 않으면 PRD, 아키텍처 수정'],[5,4,'수정이 필요하면 다시 초안'],[7,6,'Needs Dev Work면 다시 구현'],[7,4,'통과하면 커밋 후 다음 스토리']],
+why:[['f','역할별 에이전트로 나눈 이유 중 하나는 한 맥락에 지침과 스킬이 넘치지 않게 하는 것입니다.'],['o','"생각하고 만들어라. 결정은 당신이 하니 무엇을 출시하는지 이해한다"를 내세웁니다. 효과 측정은 없습니다.'],['f','v7은 작은 변경을 바로 구현하는 Fast Lane과 전체 절차인 Full Depth 두 경로로 나눠 의식을 줄였습니다.']],
+keep:'스크럼 역할(PO, SM)과 스토리, 회고를 가장 많이 옮겨 온 절차입니다. 버전이 오를수록 의식을 줄였습니다.',
+src:[['bmad-code-org/BMAD-METHOD','https://github.com/bmad-code-org/BMAD-METHOD'],['BMAD 문서','https://docs.bmad-method.org/']]},
+/* ---------- 3. Anthropic ---------- */
+{g:'anthropic',name:'탐색 → 계획 → 구현 → 커밋',who:'Anthropic, Claude Code best practices 원래 글',date:'2025-04',tags:['계획 먼저','계획 시점으로 되돌리기'],m:'021000010',
+s:[['탐색: 파일만 읽기','c','"아직 코드 쓰지 마"'],['계획 작성','c','계획 문서나 GitHub 이슈'],['계획이 타당한가?','h','사람이 확인',1],['구현하며 확인','c','코드'],['커밋, PR, 문서 갱신','c','README, changelog']],
+l:[[2,1,'타당하지 않으면 계획을 다시'],[3,1,'구현이 틀리면 계획 문서 시점으로 되돌림']],
+why:[['f','원문은 1~2단계가 결정적이라고 씁니다. 이 단계가 없으면 Claude는 바로 코딩부터 시작합니다.'],['f','계획을 문서로 남기면 구현이 잘못됐을 때 그 시점으로 돌아갈 수 있습니다.'],['f','같은 글은 작업 사이에 /clear로 맥락을 비우라고 권합니다. 관련 없는 맥락이 성능을 떨어뜨리기 때문입니다.']],
+src:[['Claude Code best practices (원래 글, 지금은 문서로 이동)','https://www.anthropic.com/engineering/claude-code-best-practices']]},
+{g:'anthropic',name:'테스트 우선(TDD) 흐름',who:'Anthropic best practices, AI-native SDLC playbook',date:'2025-04, 2026-08',tags:['테스트 먼저','테스트 잠금'],m:'000111110',
+s:[['기대 입출력으로 테스트 작성','c','"TDD 중"이라고 밝혀 가짜 구현 방지'],['실패 확인','a','예상한 이유로 실패하는지',1],['테스트 커밋','h','사람이 만족하면'],['테스트는 고치지 않고 구현','c','수정 중 테스트 편집은 훅으로 차단'],['테스트 통과?','a','전체 실행',1],['과적합 점검','s','독립 서브에이전트'],['커밋','c','']],
+l:[[4,3,'실패하면 구현만 고쳐 다시 실행'],[5,3,'테스트에 맞춘 꼼수면 구현 다시']],
+why:[['f','검증하기 쉬운 변경에서는 Anthropic이 가장 좋아하는 흐름이라고 씁니다.'],['f','플레이북의 버그 수정 흐름: 미리 커밋한 실패 테스트가 버그가 사라졌다는 증거가 됩니다. 그래서 수정하는 동안 테스트 파일 편집을 훅으로 막습니다.'],['f','보안 팀은 "설계 문서 → 엉성한 코드 → 테스트 포기"에서 "의사코드 → TDD"로 바꿨습니다.']],
+src:[['Claude Code best practices','https://www.anthropic.com/engineering/claude-code-best-practices'],['The AI-native SDLC playbook','https://claude.com/resources/articles/the-ai-native-sdlc-playbook'],['How Anthropic teams use Claude Code','https://claude.com/blog/how-anthropic-teams-use-claude-code']]},
+{g:'anthropic',name:'인터뷰 → SPEC.md → 새 세션 구현 → 명세 대비 리뷰',who:'Claude Code 공식 문서 (현행)',date:'2026',tags:['인터뷰','새 맥락','증거로 완료'],m:'110001101',
+s:[['"나를 인터뷰해"','c','객관식 질문, 사람이 답'],['SPEC.md 작성','c','글로 적힌 완료 정의'],['새 세션에서 구현','c','깨끗한 맥락'],['검사 통과?','a','명령과 출력이라는 증거',1],['명세 대비 리뷰','s','읽기 전용, "스타일은 건너뛰라"'],['정확성 빈틈 없음?','s','',1]],
+l:[[0,0,'답이 모일 때까지 질문 계속'],[3,2,'실패하면 수정'],[5,2,'빈틈이 있으면 구현으로'],[2,0,'같은 교정이 두 번 실패하면 /clear 후 새 프롬프트']],
+why:[['f','새 세션은 깨끗한 맥락과 글로 적힌 완료 정의를 갖고 시작하게 해 줍니다.'],['f','검사가 없으면 Claude는 "끝나 보이면" 멈추고, 결국 사람이 테스트 노릇을 하게 됩니다.'],['f','리뷰어에게 문제를 찾으라고 하면 늘 뭔가를 찾고, 그걸 다 고치면 쓸데없는 추상화가 생깁니다. 그래서 스타일은 건너뛰게 합니다.'],['f','세 번째 교정은 실패한 시도 두 개가 담긴 대화를 다시 읽게 할 뿐이라 새로 시작합니다.']],
+src:[['Claude Code best practices','https://code.claude.com/docs/en/best-practices']]},
+{g:'anthropic',name:'The AI-native SDLC playbook',who:'Louis Claxton (Anthropic)',date:'2026-08-21',tags:['단계별 산출물 커밋','관문','위험 기반 승인'],m:'211011111',
+s:[['Plan: intent.md','c','문제, 결과, 제약, 열린 질문'],['제품 책임자 수락','h','',1],['Design: spec.md','c','위험이 크면 테크 리드 검토'],['Build: plan.md 승인','h','승인 전 편집 불가',1],['구현 (세션마다 worktree)','c','반복 작업은 서브에이전트'],['Test: 빌드·테스트·린트','a','출력을 그대로 붙임',1],['Review: REVIEW.md 3단계','s','버그, 보안, 명세·계획 준수'],['코드 소유자 승인·배포','h','AI 결과만으로 승인하지 않음',1]],
+l:[[1,0,'반려되면 intent 다시'],[4,3,'구현이 계획에서 벗어나면 같은 커밋에서 plan.md 수정'],[5,4,'실패하면 코드를 고침 (테스트는 고치지 않음)'],[7,4,'@claude 코멘트로 수정 push']],
+why:[['f','백로그, 스토리, 회의를 거칠 때마다 의미가 흐려졌습니다. 그래서 단계마다 산출물 파일을 커밋하고 다음 단계가 그것을 읽습니다.'],['f','정책 충돌이 리뷰 단계에서야 늦게 드러났고, 검증 신호가 늦어 사람이 모든 출력을 확인하는 병목이 생겼습니다.'],['f','병렬 세션은 2~3개로 시작합니다. 실제 한계는 한 사람이 리뷰할 수 있는 흐름의 수입니다.'],['f','같은 실수를 두 번 하면 CLAUDE.md에 넣고, 실제 작업 20~50개로 만든 eval을 규칙이 바뀔 때마다 돌립니다.']],
+src:[['The AI-native SDLC playbook','https://claude.com/resources/articles/the-ai-native-sdlc-playbook']]},
+{g:'anthropic',name:'장시간 에이전트 하네스',who:'Justin Young (Anthropic Engineering)',date:'2025-11-26',tags:['기능 목록 JSON','세션 시작 루틴','한 번에 하나'],m:'010111000',
+s:[['초기화 (첫 세션만)','s','기능 목록 JSON, init.sh, 진행 기록'],['위치 확인, git log와 기록 읽기','c','세션 시작 루틴'],['미완료 기능 하나 선택','c','가장 중요한 것'],['기본 종단 테스트 통과?','a','이전 세션의 버그 확인',1],['기능 하나 구현','c','점진적으로'],['사용자처럼 검증했나?','a','브라우저 자동화',1],['커밋, 기록 갱신','c','머지 가능한 상태로 종료']],
+l:[[3,3,'실패하면 이전 세션의 버그부터 고침'],[5,4,'직접 확인 전에는 passes를 true로 바꾸지 못함'],[6,1,'다음 세션은 다시 시작 루틴부터']],
+why:[['f','한 번에 너무 많이 하다가 반쯤 만든 상태로 맥락이 끊겼습니다. 그래서 세션마다 기능 하나만 합니다.'],['f','진행된 것만 보고 끝났다고 선언하고, 기능을 일찍 완료로 표시했습니다. 단위 테스트와 curl만으로는 종단 실패를 놓쳤습니다.'],['f','기능 목록을 JSON으로 둔 이유는 마크다운보다 모델이 함부로 고쳐 쓰는 일이 적기 때문입니다. 테스트를 지우거나 고치는 것은 허용하지 않습니다.']],
+src:[['Effective harnesses for long-running agents','https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents']]},
+{g:'anthropic',name:'Claude Code 팀 (Boris Cherny)',who:'Claude Code를 만든 팀',date:'2026-01',tags:['병렬 세션','plan mode','교훈을 CLAUDE.md로'],m:'001001121',
+s:[['병렬 세션 시작','h','worktree 3~5개, 10~20%는 버림'],['plan mode로 계획 주고받기','c','다른 Claude가 계획 검토'],['계획에 만족?','h','',1],['자동 수락으로 한 번에 구현','c',''],['검증: "작동을 증명해"','a','UI는 브라우저로 직접',1],['정리 후 /commit-push-pr','c','포매터 훅, /simplify'],['PR 리뷰의 교훈을 CLAUDE.md에','h','@claude 태그']],
+l:[[2,1,'만족할 때까지 계획 수정'],[3,1,'옆길로 새면 중간에 고치지 않고 plan mode로 돌아가 다시 계획'],[4,3,'실패하면 수정 반복']],
+why:[['o','좋은 계획이 있으면 구현을 한 번에 끝낼 수 있다고 봅니다.'],['f','공식 팁은 검증 수단을 주는 것을 1번으로 꼽습니다. 결과 품질이 2~3배 좋아진다고 전해집니다(인터뷰 기사).'],['o','PR 리뷰에서 나온 교훈을 팀 CLAUDE.md에 쌓아 같은 실수를 줄입니다.']],
+src:[['Claude Code power user tips','https://support.claude.com/en/articles/14554000-claude-code-power-user-tips'],['InfoQ: Claude Code 창시자의 작업 흐름','https://www.infoq.com/news/2026/01/claude-code-creator-workflow/']]},
+{g:'anthropic',name:'Claude Code 팀의 검증과 리뷰',who:'Claude Code 팀 (Addy Osmani 정리, 웨비나)',date:'2026-11',tags:['검증이 병목','실패 3회 상한','위험 등급'],m:'000001111',
+s:[['verify 스킬로 앱을 종단 확인','c','실행 중인 앱'],['PR 전 테스트·빌드·린트','a','훅이나 /goal로 강제',1],['diff에 맞는 체크리스트만 확인','c','39개 중 보통 3~10개'],['리뷰 라운드','s','/code-review → /simplify → /verify'],['커밋 관문: 리뷰를 거쳤나?','a','off / observe / enforce',1],['위험 등급별 사람 승인','h','등급은 변경 내용으로 정함',1],['놓친 패턴을 규칙으로','h','PR 2개 이상에서 나온 것만']],
+l:[[1,0,'실패하면 수정, 3회 실패하면 멈추고 사람을 부름'],[3,3,'수렴할 때까지 리뷰 다시'],[6,2,'규칙은 체크리스트와 eval로 되먹임']],
+why:[['f','지금은 쓰기가 아니라 검증이 병목입니다. 검증 고리가 없으면 동시에 1~2개 Claude만 돌릴 수 있습니다.'],['f','별도 채점자를 두자 과제 성공률이 최대 10점 올랐고, 위험 등급을 도입한 뒤 되돌림이 40% 넘게 줄었습니다(자사 자료).'],['f','변경이 자기를 판정하는 검사를 고칠 수 있으면 그 검사는 고장 난 것입니다. 그래서 REVIEW.md는 기본 브랜치에서 읽습니다.']],
+src:[['How the Claude Code team thinks about verification','https://claude.dev/blog/how-the-claude-code-team-thinks-about-verification/'],['검증 스킬 글','https://claude.com/resources/articles/building-verification-loops-in-claude-code-with-skills'],['Claude Code 팀의 코드 리뷰 웨비나','https://claude.com/resources/webinars/how-the-claude-code-team-does-code-review']]},
+/* ---------- 4. 실무자 ---------- */
+{g:'community',name:'Harper Reed의 LLM 코드 생성 흐름',who:'Harper Reed',date:'2025-02-16',tags:['질문 하나씩','명세 → 계획 → 실행'],m:'112122200',
+s:[['아이디어 다듬기','h','LLM이 질문을 하나씩'],['spec.md','c',''],['계획: 프롬프트 묶음으로 쪼갬','c','prompt_plan.md, todo.md'],['프롬프트 하나 실행','c','코드와 테스트'],['성공했나?','a','',1],['todo.md 체크','c','다음 프롬프트로']],
+l:[[4,3,'실패하면 코드를 통째로 넘겨 디버그한 뒤 다시'],[5,3,'다음 프롬프트로 반복']],
+why:[['o','계획 문서가 앞서 나가는 것을 막아 준다고 봅니다.'],['f','기존 코드에서는 계획을 작업마다 세우고, 빠진 테스트와 리뷰 의견으로 이슈 목록을 만들어 하나씩 처리합니다.'],['o','혼자 쓰는 흐름이라 여럿이 쓰면 병합이 엉망이 된다는 한계를 스스로 적었습니다.']],
+src:[['My LLM codegen workflow atm','https://harper.blog/2025/02/16/my-llm-codegen-workflow-atm/']]},
+{g:'community',name:'obra/superpowers',who:'Jesse Vincent (별 약 33만 4천)',date:'2025-10, 2026-11 갱신',tags:['설계 승인 hard gate','작업마다 새 서브에이전트','두 판정 리뷰'],m:'111111110',
+s:[['brainstorming','c','질문하고 이해한 내용을 되읽어 줌'],['설계 문서 승인','h','승인 전 코드·설치 금지',1],['worktree와 테스트 기준선','c',''],['계획: 작업마다 파일과 TDD 단계','c','2~5분 크기 작업'],['실행 방식 선택','h','서브에이전트 또는 한 세션'],['작업 하나: TDD로 구현','s','작업마다 새 서브에이전트'],['리뷰: 명세 준수 + 품질','s','두 판정 모두 통과',1],['브랜치 마무리','h','머지, PR, 보관, 폐기 중 선택']],
+l:[[6,5,'실패하면 수정 (3회까지 같은 구현자, 이후 더 강한 모델)'],[6,5,'통과하면 다음 작업으로'],[5,5,'테스트보다 먼저 쓴 코드는 삭제']],
+why:[['f','전에는 사람이 두 번째 세션을 띄워 설계자와 구현자 사이에서 손으로 관리자 노릇을 했고, 이를 자동화했습니다.'],['f','사람이 멈춰 세우는 경우는 넷뿐입니다: 되돌릴 수 없는 조작, 보안 관련 조작, worktree 밖에 영향이 있는 조작, 어느 쪽이든 추측이 되는 경우. 작업 사이에는 묻지 않고 판단을 장부에 남깁니다.'],['o','"주장보다 증거, 즉흥보다 체계"를 원칙으로 둡니다. 효과 측정은 없습니다.']],
+src:[['obra/superpowers','https://github.com/obra/superpowers'],['Superpowers 소개 글','https://blog.fsck.com/2025/10/09/superpowers/']]},
+{g:'community',name:'HumanLayer: 조사 → 계획 → 구현',who:'HumanLayer (Dex Horthy)',date:'2025-08, 2026-10 개정',tags:['조사와 계획을 리뷰','열린 질문 0개','수직 슬라이스'],m:'111201020',
+s:[['Research','s','병렬 탐색 후 문서로 압축'],['조사 결과가 맞나?','h','사람이 읽고 판단',1],['Plan: 뼈대 먼저','c','단계 목록 승인 후 세부'],['열린 질문이 없나?','h','있으면 멈추고 물음',1],['Implement: 단계 하나','c','이 단계만 worktree에서'],['자동 검증 통과?','a','make check test',1],['수동 검증','h','단계마다 일시정지']],
+l:[[1,0,'틀리면 버리고 방향을 더 세게 잡아 다시 조사'],[4,2,'계획과 실제가 다르면 Expected / Found / Why로 물음'],[6,4,'다음 단계로 (첫 미체크 항목부터 재개)']],
+why:[['f','기존 대규모 코드에서 재작업과 엉성한 코드가 생겼고, 2,000줄짜리 PR은 리뷰할 수 없었습니다. 조사가 얕아 7시간짜리 작업이 실패한 사례도 적었습니다.'],['o','코드 한 줄의 실수보다 계획이나 조사 한 줄의 실수가 수백 줄로 번지므로, 조사와 계획을 리뷰하는 편이 효과가 크다고 봅니다.'],['f','맥락 사용률을 40~60%로 유지하려고 검색 결과와 로그를 문서로 압축합니다.']],
+src:[['Advanced context engineering for coding agents','https://github.com/humanlayer/advanced-context-engineering-for-coding-agents/blob/main/ace-fca.md'],['workflow-phases (2026 개정)','https://github.com/humanlayer/humanlayer/tree/main/apps/docs/explanation/workflow-phases.md']]},
+{g:'community',name:'GSD (Get Shit Done)',who:'TÂCHES (보관 전 별 약 6만 4천)',date:'2025-12 ~ 2026-06',tags:['단계마다 새 맥락','병렬 웨이브','수동 인수 테스트'],m:'111210110',
+s:[['new-project: 질문 → 로드맵','c','요구사항, 로드맵 문서'],['로드맵 승인','h','',1],['discuss-phase','h','단계별 결정 기록'],['plan-phase','s','조사자 → 계획자 → 검증자'],['계획 검증 통과?','s','',1],['execute-phase: 병렬 웨이브','s','작업마다 원자적 커밋'],['verify-work: 수동 인수 테스트','h','',1],['ship: PR','c','다음 단계로 반복']],
+l:[[4,3,'통과할 때까지 계획 다시'],[6,5,'고장 나면 진단된 수정 계획으로 다시 실행'],[7,2,'다음 단계(phase)로']],
+why:[['o','맥락이 찰수록 품질이 떨어지는 문제(context rot)를 풀려고 단계마다 새 맥락의 서브에이전트를 씁니다.'],['o','기존 명세 도구는 50명 조직용이라 스프린트 의식이 무겁다며 스토리 포인트와 스프린트를 명시적으로 버렸습니다.'],['o','"실행된다"와 "동작한다"는 다르다며 사람의 수동 인수 테스트를 둡니다.']],
+src:[['gsd-build/get-shit-done','https://github.com/gsd-build/get-shit-done'],['후속 open-gsd/gsd-core','https://github.com/open-gsd/gsd-core']]},
+{g:'community',name:'Ralph 반복 루프',who:'Geoffrey Huntley',date:'2025-07-14',tags:['한 번에 하나','backpressure','표지판 튜닝'],m:'110101001',
+s:[['명세 작성','h','주제당 파일 하나, 긴 대화로'],['루프: 매 회차 새 맥락','c','같은 PROMPT.md를 반복 입력'],['가장 중요한 항목 하나 선택','c','fix_plan.md에서'],['이미 구현됐는지 검색 → 구현','s','빌드·테스트는 서브에이전트 하나만'],['검사 통과?','a','테스트, 타입, 정적 분석',1],['기록','c','fix_plan.md, AGENT.md'],['사람의 튜닝','h','프롬프트에 "표지판" 추가']],
+l:[[4,1,'실패하면 다음 회차에서 다시'],[5,1,'다음 회차로'],[6,1,'망가졌으면 git reset으로 되돌리고 다시 시작']],
+why:[['f','아침에 보니 컴파일이 안 되거나, 같은 기능을 중복 구현하거나, 자리표시 코드를 남기는 실패를 겪었습니다.'],['o','결함이 예측 가능하니 프롬프트에 표지판을 더해 고칠 수 있다고 봅니다. 새로 만드는 프로젝트 전용이고 숙련자가 꼭 필요하다고 합니다.'],['o','5만 달러 계약을 API 비용 297달러로 끝냈다고 하지만 검증할 근거는 없습니다.']],
+src:[['Ralph Wiggum as a software engineer','https://ghuntley.com/ralph/']]}
+];
+
+const GROUPS=[['agile','애자일 표준'],['agile-claude','애자일 + Claude 사례'],['anthropic','Anthropic 절차'],['community','실무자 절차']];
+const CIRC='①②③④⑤⑥⑦⑧';
+
+function flow(p,W){
+  const n=p.s.length,NH=56,GAP=28,T=6,lanes=p.l.length,LW=22;
+  const bw=Math.max(200,Math.min(440,W-8-lanes*LW-24));
+  const x0=4,yt=i=>T+i*(NH+GAP),ym=i=>yt(i)+NH/2,R=x0+bw;
+  let o='<defs><marker id="ar'+p.id+'" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>';
+  for(let i=0;i<n-1;i++)o+='<line x1="'+(x0+bw/2)+'" y1="'+(yt(i)+NH)+'" x2="'+(x0+bw/2)+'" y2="'+(yt(i+1)-2)+'" stroke="currentColor" stroke-width="1.6" marker-end="url(#ar'+p.id+')"/>';
+  p.l.forEach((lp,k)=>{
+    const [f,t]=lp,lx=R+14+k*LW,ya=ym(f)+(f===t?-10:6),yb=ym(t)+(f===t?10:-6);
+    o+='<path d="M'+R+','+ya+' H'+lx+' V'+yb+' H'+(R+2)+'" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#ar'+p.id+')"/>';
+    const by=(ya+yb)/2;
+    o+='<circle cx="'+lx+'" cy="'+by+'" r="9" fill="var(--ink)"/><text class="in" x="'+lx+'" y="'+(by+4.5)+'" text-anchor="middle" font-size="12" font-weight="700" fill="var(--bg)">'+(k+1)+'</text>';
+  });
+  p.s.forEach((s,i)=>{
+    const [lab,a,sub,gate]=s,col='var(--'+a+')',y=yt(i),fill='color-mix(in srgb,'+col+' 11%,var(--bg))';
+    if(gate){const c=14;o+='<polygon points="'+(x0+c)+','+y+' '+(R-c)+','+y+' '+R+','+(y+NH/2)+' '+(R-c)+','+(y+NH)+' '+(x0+c)+','+(y+NH)+' '+x0+','+(y+NH/2)+'" fill="'+fill+'" stroke="'+col+'" stroke-width="2"/>';}
+    else{o+='<rect x="'+x0+'" y="'+y+'" width="'+bw+'" height="'+NH+'" rx="7" fill="'+fill+'" stroke="'+col+'" stroke-width="1.6"/><rect x="'+x0+'" y="'+y+'" width="6" height="'+NH+'" rx="3" fill="'+col+'"/>';}
+    const tx=x0+(gate?22:16);
+    o+='<text class="in" x="'+tx+'" y="'+(y+(sub?23:33))+'" font-size="14" font-weight="600" fill="var(--ink)">'+esc(lab)+'</text>';
+    o+='<text class="in" x="'+tx+'" y="'+(y+(sub?43:0))+'" font-size="13" fill="var(--mute)">'+(sub?esc(A[a]+' · '+sub):'')+'</text>';
+    if(!sub)o+='<text class="in" x="'+(R-10)+'" y="'+(y+33)+'" text-anchor="end" font-size="13" fill="var(--mute)">'+A[a]+'</text>';
+  });
+  const H=T+n*NH+(n-1)*GAP+6;
+  return '<svg viewBox="0 0 '+W+' '+H+'" height="'+H+'" role="img" aria-label="'+esc(p.name)+' 흐름도" style="color:var(--ink)">'+o+'</svg>';
+}
+
+function card(p){
+  return '<article class="proc" id="'+p.id+'">'+
+  '<div><h3>'+esc(p.name)+'</h3><div class="meta">'+esc(p.who)+' · '+esc(p.date)+'</div><div class="tags">'+p.tags.map(t=>'<b>'+esc(t)+'</b>').join('')+'</div>'+
+  '<figure class="fig" data-p="'+p.id+'"></figure>'+
+  '<ol class="loops">'+p.l.map((lp,k)=>'<li><em>'+(k+1)+'</em><span>'+esc(lp[2])+'</span></li>').join('')+'</ol></div>'+
+  '<div class="why"><h4>왜 이렇게 하나</h4><ul>'+p.why.map(w=>'<li><span class="k '+w[0]+'">'+({f:'사실',o:'의견',v:'업체 자료'}[w[0]])+'</span>'+esc(w[1])+'</li>').join('')+'</ul>'+
+  (p.keep?'<h4>애자일에서 가져온 것과 바꾼 것</h4><p>'+esc(p.keep)+'</p>':'')+
+  '<div class="src"><h4>출처</h4>'+p.src.map(s=>'<div><a href="'+esc(s[1])+'">'+esc(s[0])+'</a></div>').join('')+'</div></div></article>';
+}
+
+P.forEach((p,i)=>p.id='p'+i);
+for(const [g] of GROUPS){const el=document.getElementById('g-'+g);if(el)el.innerHTML=P.filter(p=>p.g===g).map(card).join('');}
+
+const figs=[...document.querySelectorAll('.fig')];
+const draw=()=>{for(const f of figs){const p=P.find(x=>x.id===f.dataset.p);const W=Math.max(300,Math.floor(f.clientWidth));f.innerHTML=flow(p,W);}};
+const ro=new ResizeObserver(draw);figs.forEach(f=>ro.observe(f));
+
+/* 설문 막대 */
+const SV=[['작성보다 검토에 시간을 더 씀',59],['반년 전보다 동시 진행 작업(WIP)이 늘어남',43],['AI가 스토리 초안을 쓰고 사람이 고침',37],['스토리 포인트가 덜 중요해졌거나 없앰',25,'약 '],['스프린트 주기를 바꿈',10,'',1],['데일리를 바꿈',10,'',1]];
+document.getElementById('survey').innerHTML=SV.map(r=>'<div class="bar'+(r[3]?' q':'')+'"><span>'+esc(r[0])+'</span><i style="width:'+r[1]+'%"></i><b>'+(r[2]||'')+r[1]+'%</b></div>').join('');
+
+/* 집계표 */
+const mx=document.getElementById('matrix');
+const dot=v=>'<span class="dot '+(v==='1'?'f':v==='2'?'p':'n')+'" aria-label="'+(v==='1'?'있음':v==='2'?'일부':'없음')+'"></span>';
+let mh='<thead><tr><th>절차</th>'+COLS.map(c=>'<th>'+c+'</th>').join('')+'</tr></thead><tbody>';
+for(const [g,gn] of GROUPS){const ps=P.filter(p=>p.g===g);if(!ps.length)continue;mh+='<tr class="grp"><td colspan="10">'+gn+'</td></tr>'+ps.map(p=>'<tr><td><a href="#'+p.id+'">'+esc(p.name.replace(/ \(.*\)$/,''))+'</a></td>'+[...p.m].map(dot).join('')+'</tr>').join('');}
+const claudeP=P.filter(p=>p.g!=='agile');
+mh+='<tr class="colsum"><td>Claude 절차 '+claudeP.length+'개 중</td>'+COLS.map((c,i)=>'<td>'+claudeP.filter(p=>p.m[i]==='1').length+'</td>').join('')+'</tr></tbody>';
+mx.innerHTML=mh;
+
+/* 애자일 요소 변화 */
+const MAP=[
+['사용자 스토리, 백로그','입구가 됨','이슈와 수용 기준을 그대로 Claude 입력으로 씁니다(@claude 멘션, Linear·Jira 담당자 칸). AI가 스토리 초안을 쓰고 사람이 고치는 팀이 37%입니다. 해석의 여지를 없애려고 금지 사항과 참고 문서를 함께 적습니다.','이슈 트래커 위임, Doctolib, CCPM, 플레이북, Easy Agile 설문'],
+['Definition of Ready, 백로그 정제','강해짐','잘 다듬은 이슈만 위임하고, "조사·계획" 요청과 "구현" 요청을 나눕니다. Claude가 사람을 인터뷰해 모호한 점을 찾습니다.','Linear, CCPM, 공식 문서, superpowers, Radar(Grilling)'],
+['Sprint Planning, 추정','약해짐','팀은 그때그때 계획과 프로토타입으로 옮기고, 스토리 포인트를 약화하거나 없앴습니다(약 25%). 개인 절차는 "새 맥락 하나에 들어가는 크기"로 쪼개고 계획 승인을 관문으로 둡니다.','Claude Code 팀, Pairty(S/M/L), GSD, superpowers'],
+['스프린트(시간 상자)','팀은 유지, 개인은 사라짐','주기를 바꾼 팀은 약 10%뿐입니다. 개인 절차는 단계나 작업 단위로 흐릅니다. 주기를 정한다면 AI 속도가 아니라 사람의 검토 시간이 기준입니다.','Easy Agile 설문, GSD, Ralph, Scrum.org(West)'],
+['Daily Scrum','바뀜','데일리를 바꾼 팀은 약 10%입니다. 바꾼 곳은 스크립트 보고(standup 명령)나 비동기 문서로 옮겼고, 개인 절차는 세션 시작 루틴(기록과 git log 읽기)이 대신합니다.','CCPM, Pairty, 장시간 하네스'],
+['칸반 WIP 제한','살아남았지만 깨지기 쉬움','한 번에 작업 하나, 병렬 세션은 2~3개부터가 권장입니다. 그런데 실제로는 WIP가 늘었다는 팀이 43%이고, 검토가 병목이 됐습니다.','플레이북, Ralph, Pairty(WIP 1), Easy Agile 설문'],
+['XP 테스트 먼저(TDD)','관문이 됨','실패 테스트가 있어야 구현을 허용하는 훅, 실패→통과 테스트가 없는 PR 자동 거절, 구현 중 테스트 편집 차단으로 바뀌었습니다.','Ken Imoto, Bun, Kent Beck, 플레이북, superpowers'],
+['XP 페어 프로그래밍','바뀜','작성자와 분리된 리뷰 서브에이전트나 다른 세션이 짝 역할을 합니다.','superpowers, Every, 공식 문서, Claude Code 팀'],
+['XP 지속적 통합','강해짐','Actions에서 Claude가 돌고, PR 전 빌드·테스트·린트를 훅이나 /goal로 강제합니다. 실패에는 횟수 상한을 둡니다.','이슈 트래커 위임, Doctolib, Claude Code 팀'],
+['Definition of Done','관문이 됨','사람의 약속이 아니라 증거(실행한 명령과 출력, 통과 표시 파일, 실패→통과 테스트)를 요구하는 자동 관문이 됐습니다. 쓰는 도중보다 커밋 시점에 검사합니다.','Abnormal AI, Bun, 공식 문서, 장시간 하네스'],
+['Sprint Review','바뀜','Claude가 1차 리뷰를 하고, 사람은 위험 영역(보안, 법무, 금융)과 제품 감각만 봅니다. 위험도에 따라 검토 강도를 정합니다.','Claude Code 팀, Doctolib, Pairty, GSD'],
+['Retrospective','출구가 됨','작업 단위마다 "다음에 자동으로 잡히는가"를 묻거나, 에이전트 로그를 분석해 CLAUDE.md, 훅, 리뷰 에이전트를 고칩니다.','Every, Abnormal AI, 플레이북, Hashimoto']
+];
+
+document.querySelector('#maptable tbody').innerHTML=MAP.map(r=>'<tr><td><strong>'+esc(r[0])+'</strong></td><td>'+esc(r[1])+'</td><td>'+esc(r[2])+'</td><td>'+esc(r[3])+'</td></tr>').join('');
+
+/* 하네스에 필요한 것 */
+const NEED=[
+['완료 판정은 증거로 (DoD 관문)','스크럼 DoD, Abnormal AI, Bun, 공식 문서, 장시간 하네스, Claude Code 팀','n','Stop 훅과 커밋 전 훅이 실행한 검증 명령과 출력을 확인합니다. off, observe, enforce 순으로 켭니다.'],
+['순서 규칙은 지시가 아니라 관문으로','Ken Imoto(지시 4/10, 훅 9/10), Abnormal AI, 공식 문서','y','지금 하네스도 훅으로 강제하는 방식입니다. 새 절차도 CLAUDE.md 문구가 아니라 훅으로 넣습니다.'],
+['계획 승인 전에는 편집 금지','superpowers, 플레이북, HumanLayer, Every("침묵은 승인이 아님"), Linear, plan mode','p','지금은 인터뷰가 끝나기 전까지만 막습니다. 계획 파일과 사용자의 명시 승인 기록이 있어야 편집을 허용하도록 넓힙니다.'],
+['요구 정리: 이해 확인과 인터뷰','공식 문서, Harper Reed, superpowers, GSD, CCPM, Radar(Grilling)','p','DevFlow가 하고 있습니다. 결과물을 만드는 요청 전체로 범위를 넓힙니다(이번에 정함).'],
+['명세를 이슈나 파일로 남기고 새 맥락에서 구현','이슈 트래커 위임, CCPM, 공식 문서, 플레이북, HumanLayer, GSD','n','인터뷰 결과를 GitHub 이슈와 spec 파일로 저장하고, 구현은 그것을 읽는 에이전트가 시작합니다.'],
+['테스트 먼저, 테스트 잠금','Ken Imoto, Bun, Kent Beck, 공식 문서, 플레이북, superpowers','n','실패 테스트가 있어야 구현을 허용하고, 구현 중 테스트 파일 수정이나 skip 추가를 막습니다.'],
+['작성자와 분리된 리뷰','superpowers, Every, Doctolib, 공식 문서, 플레이북, Claude Code 팀','n','읽기 전용 리뷰 에이전트가 명세 준수와 정확성을 판정합니다. 스타일은 건너뛰고, 지적은 P1~P3로 나눕니다.'],
+['작업 목록 파일과 재개','장시간 하네스, CCPM, GSD, superpowers, HumanLayer','n','작업 목록을 JSON으로 두고 상태 필드만 바꾸게 합니다. 압축이나 새 세션 뒤 첫 미완료 작업부터 이어 갑니다.'],
+['실수를 규칙으로 되먹이기 (회고)','스크럼 회고, Every, Abnormal AI, 플레이북, Hashimoto, Claude Code 팀','p','작업 일지는 ContextSteward가 관리합니다. 작업이 끝날 때 "다음에 자동으로 잡히는가"를 묻고, 아니면 규칙 후보를 기록해 사용자 승인 뒤 반영합니다.'],
+['동시 실행 상한 (WIP)','칸반, 플레이북(2~3개), Pairty(WIP 1), agent teams(3~5명), Easy Agile(WIP 증가 43%)','n','실행 중인 구현 에이전트를 세어 상한을 넘으면 Agent 호출을 막습니다. 늘리려면 사용자가 승인합니다.'],
+['실패 횟수 상한','Claude Code 팀(3회), 공식 문서(교정 2회), superpowers','n','같은 작업의 실패를 세고, 상한을 넘으면 멈추고 사용자에게 보고하거나 계획 단계로 돌아갑니다.'],
+['차단은 커밋·완료 시점을 기본으로','Abnormal AI, Claude Code 팀 커밋 관문','n','쓰는 도중에 막으면 에이전트가 계획을 잃습니다. TDD처럼 순서 자체가 목적인 규칙만 편집 시점에 막습니다.'],
+['우회는 허용하되 기록','Ken Imoto(우회 22회→4회), Claude Code 팀(두 번 막힌 뒤 허용)','n','예외 표시로 통과시키되 기록을 남기고, 그 기록을 회고의 입력으로 씁니다.'],
+['작업 크기에 따른 두 경로','BMAD Fast Lane, Anthropic 팀들, HumanLayer','p','지금은 단순 작업과 새 요구사항 두 갈래입니다. 작은 변경은 계획을 건너뛰고, 커지면 큰 경로로 올리는 규칙을 둡니다.'],
+['사람 개입 지점 고정, 위험 등급','superpowers 정지 조건, Claude Code 팀, Doctolib, Pairty, Radar','p','AskDecision이 결정 질문을 강제합니다. 계획 승인, 수동 검증, 머지의 세 지점과 위험 영역만 멈추고 나머지는 흘려보내도록 정리합니다.'],
+['맥락 관리 (압축, 새 맥락)','HumanLayer, GSD, Ralph','y','ContextSteward가 사용량 안내, 압축 지시, 작업 일지 재주입을 합니다.'],
+['작업 단위 커밋과 PR, 사람이 머지','이슈 트래커 위임, Claude Code 팀, 플레이북, superpowers','n','검증을 통과한 작업만 커밋하고 PR 본문에 검증 결과를 넣습니다. 머지는 사람이 합니다.']
+];
+
+const ST={y:'있음',p:'일부',n:'없음'};
+document.querySelector('#needtable tbody').innerHTML=NEED.map(r=>'<tr><td><strong>'+esc(r[0])+'</strong></td><td>'+esc(r[1])+'</td><td><span class="st '+r[2]+'">'+ST[r[2]]+'</span></td><td>'+esc(r[3])+'</td></tr>').join('');
+}
+</script>
+</body>
+</html>
