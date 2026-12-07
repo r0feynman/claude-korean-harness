@@ -18,7 +18,8 @@ sub phase { my $f = "$home/.claude/harness/state/test-session.json"; return 'idl
 
 # ---- 대기 단계: 분류 전에는 첫 수정을 막음 ----
 my $r = run_hook($home, 'UserPromptSubmit', { prompt => '로그인 기능 만들어줘', prompt_id => 'p1' });
-like $r->{out}, qr/새 요구사항인지 판단/, '요청마다 분류 지침을 넣음';
+like $r->{out}, qr/요청의 종류를 판단/, '요청마다 분류 지침을 넣음';
+like $r->{out}, qr/dev-flow deliverable/, '결과물 요청 분류도 안내';
 is run_hook($home, 'PreToolUse', $bash_ro)->{code}, 0, '읽기 전용 Bash는 분류 전에도 통과';
 $r = run_hook($home, 'PreToolUse', $write);
 is $r->{code}, 2, '분류 전 첫 수정은 막음';
@@ -89,5 +90,22 @@ run_hook($home, 'PreToolUse', { tool_name => 'Bash', tool_input => { command => 
 is phase(), 'idle', 'cancel 신호로 흐름 종료';
 is run_hook($home, 'PreToolUse', { %$write, prompt_id => 'p6' })->{code}, 0, 'cancel한 요청에서는 수정 가능';
 is run_hook($home, 'PreToolUse', { tool_name => 'Bash', tool_input => { command => ': dev-flow oops' } })->{code}, 2, '알 수 없는 신호는 알려 줌';
+
+
+# ---- 결과물 요청: 이해 확인만 거치고 인터뷰 없이 진행 ----
+like run_hook($home, 'PreToolUse', { %$write, prompt_id => 'p7' })->{err}, qr/dev-flow deliverable/, '막을 때 결과물 요청 분류도 알려 줌';
+is run_hook($home, 'PreToolUse', { tool_name => 'Bash', tool_input => { command => ': dev-flow deliverable 조사 보고서' }, prompt_id => 'p7' })->{code}, 0, 'deliverable 신호 통과';
+is phase(), 'confirm', 'deliverable 신호로 이해 확인 단계 시작';
+$r = run_hook($home, 'PostToolUse', { tool_name => 'Bash', tool_input => { command => ': dev-flow deliverable 조사 보고서' } });
+like $r->{json}{hookSpecificOutput}{additionalContext}, qr/결과물 요청: 조사 보고서/, '결과물 요청임을 안내';
+like $r->{json}{hookSpecificOutput}{additionalContext}, qr/인터뷰는 하지 않습니다/, '인터뷰가 없다고 안내';
+is run_hook($home, 'PreToolUse', { %$write, prompt_id => 'p7' })->{code}, 2, '확인 전에는 결과물 작성도 막음';
+$r = run_hook($home, 'PostToolUse', { %{ answered_input({ $q => '맞아요' }, @confirm) }, prompt_id => 'p7' });
+like $r->{json}{hookSpecificOutput}{additionalContext}, qr/바로 작업을 시작/, '맞아요면 인터뷰 없이 바로 작업';
+is phase(), 'idle', '결과물 요청은 확인 뒤 대기 단계로';
+is run_hook($home, 'PreToolUse', { %$write, prompt_id => 'p7' })->{code}, 0, '확인한 요청에서는 바로 작성 가능';
+run_hook($home, 'PreToolUse', { tool_name => 'Bash', tool_input => { command => ': dev-flow requirement 다음 기능' }, prompt_id => 'p8' });
+run_hook($home, 'PostToolUse', { %{ answered_input({ $q => '맞아요' }, @confirm) }, prompt_id => 'p8' });
+is phase(), 'interview', '결과물 요청 뒤 새 요구사항은 다시 인터뷰로 감 (종류가 남지 않음)';
 
 done_testing;

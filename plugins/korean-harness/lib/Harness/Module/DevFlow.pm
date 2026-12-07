@@ -4,7 +4,9 @@ package Harness::Module::DevFlow;
 # 새 단계(예: 이슈 작성, 구현 계획)를 붙일 때는 Phase 클래스를 만들고 PHASES에 한 줄 더하면 됩니다.
 #
 # 신호 명령: Bash로 `: dev-flow <동작> [인자]`를 실행합니다.
-#   공통 신호(task, requirement, cancel)는 PreToolUse에서 바로 처리합니다.
+#   requirement: 새 요구사항. 이해 확인 → 인터뷰를 거칩니다.
+#   deliverable: 결과물(조사 보고서, 문서, 아티팩트 등)을 만드는 요청. 이해 확인만 거치고 인터뷰는 하지 않습니다.
+#   공통 신호(task, requirement, deliverable, cancel)는 PreToolUse에서 바로 처리합니다.
 #   단계 전용 신호(예: 인터뷰의 table, point)는 PostToolUse에서 단계 객체가 처리하고 결과를 Claude에게 알려 줍니다.
 use strict;
 use warnings;
@@ -21,7 +23,7 @@ use constant PHASES => [
     'Harness::DevFlow::Phase::Confirm',
     'Harness::DevFlow::Phase::Interview',
 ];
-use constant COMMON_SIGNALS => { map { $_ => 1 } qw(task requirement cancel) };
+use constant COMMON_SIGNALS => { map { $_ => 1 } qw(task requirement deliverable cancel) };
 
 sub init {
     my ($self) = @_;
@@ -38,8 +40,9 @@ sub current { my ($self, $state) = @_; $self->phase($state->get('phase') // 'idl
 sub go { my ($self, $state, $name) = @_; $state->set(phase => $name, phase_since => time) }
 
 sub start {
-    my ($self, $state, $title) = @_;
+    my ($self, $state, $title, $kind) = @_;
     $state->del(qw(summary answers interview));
+    $state->set(kind => $kind // 'requirement');
     $state->set(title => $title) if defined $title && length $title;
     $self->go($state, 'confirm');
 }
@@ -49,9 +52,9 @@ sub finish {
     my $all = $state->all;
     $state->set(last_requirement => {
         title => $all->{title}, summary => $all->{summary}, answers => $all->{answers},
-        interview => $all->{interview}, finished_at => time, %extra,
+        interview => $all->{interview}, kind => $all->{kind}, finished_at => time, %extra,
     });
-    $state->del(qw(title summary answers interview));
+    $state->del(qw(title summary answers interview kind));
     $state->set(classified_prompt => $ctx->prompt_id) if defined $ctx->prompt_id;
     $self->go($state, 'idle');
 }
@@ -69,7 +72,7 @@ sub on_pre_tool_use {
         return $self->common_signal($ctx, $state, $act, $arg) if COMMON_SIGNALS->{$act};
         return undef if $self->current($state)->handles_signal($act);    # PostToolUse에서 처리
         return $self->result->block("[dev-flow] `$act` 신호는 지금 단계(" . $self->current($state)->name
-            . ")에서 쓸 수 없습니다. 공통 신호: task, requirement <제목>, cancel. 인터뷰 단계 신호: table, point.");
+            . ")에서 쓸 수 없습니다. 공통 신호: task, requirement <제목>, deliverable <제목>, cancel. 인터뷰 단계 신호: table, point.");
     }
     return undef if $ctx->is_subagent;    # 하위 에이전트는 메인 세션이 이미 단계를 통과한 뒤에만 생깁니다.
     return $self->current($state)->before_tool($ctx, $state, $self);
@@ -80,7 +83,7 @@ sub on_post_tool_use {
     if ($ctx->tool_name eq 'Bash') {
         my ($act, $arg) = parse_signal($ctx->bash_command);
         return undef unless defined $act;
-        if ($act eq 'requirement') {    # 흐름을 막 시작했으면 이해 확인 단계 안내를 바로 줍니다.
+        if ($act eq 'requirement' || $act eq 'deliverable') {    # 흐름을 막 시작했으면 이해 확인 단계 안내를 바로 줍니다.
             my $text = $self->current($state)->guidance($ctx, $state);
             return $text ? $self->result->add_context($text) : undef;
         }
@@ -96,11 +99,11 @@ sub common_signal {
     if ($act eq 'task') {
         $state->set(classified_prompt => $ctx->prompt_id) if defined $ctx->prompt_id;
     }
-    elsif ($act eq 'requirement') {
-        $self->start($state, $arg);
+    elsif ($act eq 'requirement' || $act eq 'deliverable') {
+        $self->start($state, $arg, $act);
     }
     elsif ($act eq 'cancel') {
-        $state->del(qw(title summary answers interview));
+        $state->del(qw(title summary answers interview kind));
         $self->go($state, 'idle');
         $state->set(classified_prompt => $ctx->prompt_id) if defined $ctx->prompt_id;
     }
