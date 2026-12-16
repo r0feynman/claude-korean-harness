@@ -7,16 +7,25 @@ package Harness::DevFlow::Phase::Implement;
 #   에이전트 배정: 메인 세션이 부르는 에이전트는 읽기 전용까지 모두 개수에 들어가고, 상한($flow->slots)을 넘으면 막습니다.
 #   쓰기 에이전트는 프롬프트에 `: dev-flow unit <단위>`로 단위 하나를 알려야 하고, 통과하면 그 단위를 active로 표시합니다.
 #   상한은 "에이전트 추가" 질문에 사용자가 "N개까지 허용"으로 답하면 올립니다.
+#   TDD 관문: 서브에이전트가 `: dev-flow unit <단위>`를 보내면 그 단위에 묶습니다(work.<단위>.agent).
+#   묶인 서브에이전트는 그 단위의 파일만 고칠 수 있고, 코드 단위는 TddUnit(work.<단위>.tdd)이 red → green → refactor를 지킵니다.
+#   테스트는 `<단위 테스트 명령>; echo "dev-flow-exit=$?"` 형식으로 실행하고, 결과의 종료 코드를 읽어 단계를 옮깁니다.
 use strict;
 use warnings;
 use utf8;
 use parent 'Harness::DevFlow::Phase';
 use Harness::DevFlow::Protocol qw(:all);
 use Harness::DevFlow::MainPolicy;
+use Harness::DevFlow::TddUnit;
 
 use constant STATUS_LABEL => { todo => '대기', active => '진행 중', done => '완료' };
 
-sub name { 'implement' }
+sub name    { 'implement' }
+sub signals { qw(unit) }
+
+my %PATH_TOOL = map { $_ => 1 } qw(Write Edit MultiEdit NotebookEdit);
+# 테스트 실행 명령 앞에 붙일 수 있는 `cd <폴더> && `. 폴더 이름에 명령을 끼울 수 있는 글자는 받지 않습니다.
+my $CD = qr{cd\s+(?:"[^"\$`]*"|'[^']*'|[^\s;&|`\$()<>"']+)\s*&&\s*};
 
 sub init {
     my ($self) = @_;
@@ -40,6 +49,39 @@ sub _hash { my ($v) = @_; ref $v eq 'HASH' ? $v : {} }
 sub plan  { my ($self, $state) = @_; _hash($state->get('plan')) }
 sub work  { my ($self, $state) = @_; _hash($state->get('work')) }
 sub units { my ($self, $state) = @_; @{ $self->plan($state)->{units} // [] } }
+sub unit  { my ($self, $state, $id) = @_; my ($u) = grep { $_->{id} eq ($id // '') } $self->units($state); $u }
+sub is_code { my ($self, $unit) = @_; ($unit->{kind} // '') eq '코드' }
+sub files_text { my ($self, $unit) = @_; join ', ', @{ $unit->{files} // [] } }
+
+# 고치려고 꺼낸 work 해시입니다. 상태에 없으면 만들어 넣습니다. 안쪽을 고친 뒤에는 save_work를 부릅니다.
+sub work_for_update {
+    my ($self, $state) = @_;
+    my $w = $state->get('work');
+    $state->set(work => $w = {}) unless ref $w eq 'HASH';
+    return $w;
+}
+sub save_work { my ($self, $state) = @_; $state->set(work => $self->work_for_update($state)) }
+
+# 코드 단위의 TDD 진행(TddUnit). 데이터가 없으면 red로 만듭니다. 바꿨으면 save_work를 부릅니다.
+sub tdd {
+    my ($self, $state, $id) = @_;
+    my $w = $self->work_for_update($state);
+    $w->{$id} = {} unless ref $w->{$id} eq 'HASH';
+    $w->{$id}{tdd} = {} unless ref $w->{$id}{tdd} eq 'HASH';
+    return Harness::DevFlow::TddUnit->new(data => $w->{$id}{tdd});
+}
+
+# 이 에이전트에게 묶인 진행 중 단위 (없으면 undef)
+sub agent_unit {
+    my ($self, $state, $agent) = @_;
+    return undef unless defined $agent;
+    my $w = $self->work($state);
+    for my $u ($self->units($state)) {
+        my $x = $w->{ $u->{id} };
+        return $u if ref $x eq 'HASH' && ($x->{status} // '') eq 'active' && ($x->{agent} // '') eq $agent;
+    }
+    return undef;
+}
 
 sub unit_status {
     my ($self, $state, $id) = @_;
@@ -161,15 +203,168 @@ sub assignable_unit {
     return (undef, '프롬프트에 작업 단위가 여럿(' . join(', ', @ids) . ') 있습니다. 에이전트 하나에는 단위 하나만 맡기고, 병렬 단위는 에이전트를 따로 띄웁니다.')
         if @ids > 1;
     my ($id) = @ids;
-    my ($unit) = grep { $_->{id} eq $id } $self->units($state);
-    return (undef, "`$id`은 계획에 없는 단위입니다. 계획의 단위: " . join(', ', map { $_->{id} } $self->units($state)) . '.')
-        unless $unit;
+    my $unit = $self->unit($state, $id) or return (undef, $self->not_in_plan($state, $id));
     my $status = $self->unit_status($state, $id);
     return (undef, "`$id`은 이미 끝났습니다.") if $status eq 'done';
     return (undef, "`$id`은 이미 다른 에이전트가 맡고 있습니다.") if $status eq 'active';
     my @wait = grep { $self->unit_status($state, $_) ne 'done' } @{ $unit->{deps} // [] };
     return (undef, "`$id`의 선행 단위(" . join(', ', @wait) . ')가 아직 끝나지 않았습니다.') if @wait;
     return ($id);
+}
+
+sub not_in_plan {
+    my ($self, $state, $id) = @_;
+    return "`$id`은 계획에 없는 단위입니다. 계획의 단위: " . join(', ', map { $_->{id} } $self->units($state)) . '.';
+}
+
+# ---- 서브에이전트: 단위 알리기 (unit 신호) ----
+sub signal {
+    my ($self, $ctx, $state, $flow, $act, $arg) = @_;
+    return undef unless $act eq 'unit';
+    my $r = $self->result;
+    return $r->add_context('[dev-flow] `: dev-flow unit` 신호는 작업 단위를 맡은 서브에이전트가 보냅니다. '
+        . '메인 세션은 Agent 프롬프트에 이 신호를 가장 먼저 실행하라는 지시를 넣어 단위를 맡깁니다.') unless $ctx->is_subagent;
+    my ($unit, $why) = $self->bindable_unit($ctx, $state, $arg);
+    return $r->add_context("[dev-flow] 작업 단위를 맡지 못했습니다. $why") unless $unit;
+    $self->set_unit($state, $unit->{id}, agent => $ctx->agent_id);
+    if ($self->is_code($unit)) {    # 같은 에이전트가 다시 보내면 지금 TDD 단계를 그대로 둡니다.
+        $self->tdd($state, $unit->{id});
+        $self->save_work($state);
+    }
+    return $r->add_context($self->unit_brief($state, $unit));
+}
+
+# 돌려주는 값: (단위) 또는 (undef, 이유)
+sub bindable_unit {
+    my ($self, $ctx, $state, $id) = @_;
+    return (undef, '단위 이름이 없습니다. `: dev-flow unit <단위>`로 보냅니다.') unless defined $id && length $id;
+    my $unit = $self->unit($state, $id) or return (undef, $self->not_in_plan($state, $id));
+    my $agent = $ctx->agent_id;
+    my $mine = $self->agent_unit($state, $agent);
+    return (undef, "이 에이전트는 이미 $mine->{id}을 맡고 있습니다. 에이전트 하나는 단위 하나만 맡습니다.")
+        if $mine && $mine->{id} ne $id;
+    my $status = $self->unit_status($state, $id);
+    return (undef, "`$id`은 이미 끝난 단위입니다.") if $status eq 'done';
+    return (undef, "`$id`은 메인 세션이 아직 맡기지 않았습니다. 메인 세션이 Agent로 맡긴 단위만 알릴 수 있습니다.")
+        unless $status eq 'active';
+    my $owner = $self->work($state)->{$id}{agent};
+    return (undef, "`$id`은 다른 에이전트가 이미 맡고 있습니다.") if defined $owner && $owner ne $agent;
+    return ($unit);
+}
+
+# 테스트 실행 명령: `<단위 테스트 명령>; echo "dev-flow-exit=$?"` (앞에 `cd <폴더> && `를 붙일 수 있음)
+sub run_command { my ($self, $unit) = @_; "$unit->{test}; echo \"dev-flow-exit=\$?\"" }
+
+sub is_test_run {
+    my ($self, $unit, $cmd) = @_;
+    my $test = $unit->{test};
+    return 0 unless defined $test && length $test && defined $cmd;
+    return $cmd =~ /^\s*(?:$CD)?\Q$test\E\s*;\s*echo\s+"?dev-flow-exit=\$\?"?\s*$/ ? 1 : 0;
+}
+
+sub unit_brief {
+    my ($self, $state, $unit) = @_;
+    my $id = $unit->{id};
+    my $text = "[dev-flow] 작업 단위 $id($unit->{kind})을 맡았습니다.\n"
+        . '고칠 수 있는 파일: ' . $self->files_text($unit) . "\n"
+        . "목록에 없는 파일이 필요하면 고치지 말고 메인 세션에 계획 수정을 요청합니다.\n";
+    if ($self->is_code($unit)) {
+        my $run = $self->run_command($unit);
+        $text .= <<"EOF";
+TDD 순서를 지킵니다. 훅이 단계마다 고칠 수 있는 파일을 정합니다.
+1. red: 테스트 파일만 고치고, 테스트를 실행해 실패를 확인합니다.
+2. green: 구현 파일만 고쳐 테스트를 통과시킵니다. 테스트 파일은 잠깁니다.
+3. refactor: 정리한 뒤 테스트를 다시 실행해 통과시킵니다.
+테스트는 정확히 이 형식으로 실행합니다(필요하면 앞에 `cd <폴더> && `를 붙입니다). 훅이 결과의 종료 코드를 읽어 단계를 옮깁니다.
+$run
+지금 단계: @{[ $self->tdd($state, $id)->stage ]}
+EOF
+    }
+    else {
+        $text .= "이 단위는 TDD 순서 없이 파일 목록 안에서만 고칩니다. 확인 방법: " . ($unit->{test} // '(없음)') . "\n";
+    }
+    return $text . "다 끝나면 Bash로 `: dev-flow done $id`을 실행합니다.";
+}
+
+# ---- 서브에이전트: 도구 실행 전 ----
+sub before_subagent_tool {
+    my ($self, $ctx, $state, $flow) = @_;
+    return undef unless $self->is_mutating($ctx);
+    my $unit = $self->agent_unit($state, $ctx->agent_id)
+        or return $self->result->block('[dev-flow] 맡은 작업 단위가 없어 막았습니다. 먼저 `: dev-flow unit <단위>`를 실행해 맡은 단위를 알립니다.');
+    my $tool = $ctx->tool_name;
+    return $self->check_subagent_edit($ctx, $state, $unit) if $PATH_TOOL{$tool};
+    return $self->check_subagent_bash($ctx, $state, $unit) if $tool eq 'Bash';
+    return undef;
+}
+
+sub check_subagent_edit {
+    my ($self, $ctx, $state, $unit) = @_;
+    my $path = $ctx->tool_file_path;
+    my $file = $self->plan_file($ctx->cwd, $path, $unit);
+    return $self->result->block('[dev-flow] `' . ($path // '(경로 없음)') . "`은 $unit->{id}의 파일 목록("
+        . $self->files_text($unit) . ')에 없습니다. 계획에 없는 파일입니다. 메인 세션에 계획 수정을 요청합니다.')
+        unless defined $file;
+    return undef unless $self->is_code($unit);
+    my $tdd = $self->tdd($state, $unit->{id});
+    my ($ok, $why) = $tdd->can_edit($file);    # 테스트 파일 판정은 계획에 적힌 경로로 합니다.
+    return $self->result->block("[dev-flow] $unit->{id}: $why") unless $ok;
+    $tdd->edited;
+    $self->save_work($state);
+    return undef;
+}
+
+sub check_subagent_bash {
+    my ($self, $ctx, $state, $unit) = @_;
+    return undef if $self->is_test_run($unit, $ctx->bash_command);
+    return undef unless $self->is_code($unit) && $self->tdd($state, $unit->{id})->stage eq 'red';
+    return $self->result->block("[dev-flow] $unit->{id}: red 단계에서는 테스트를 쓰고 실행하는 일만 합니다. "
+        . '테스트는 `' . $self->run_command($unit) . '` 형식으로 실행합니다.');
+}
+
+# 고치려는 경로가 단위의 어느 파일인지 찾습니다. 계획의 경로는 cwd가 아닌 하위 폴더 기준일 수 있으므로,
+# 정규화한 경로가 "/<계획 파일>"로 끝나거나 cwd 기준 상대 경로와 같으면 같은 파일로 봅니다. 돌려주는 값: 계획 파일 또는 undef
+sub plan_file {
+    my ($self, $cwd, $path, $unit) = @_;
+    my $p = _norm($path) // return undef;
+    my $rel = $p;
+    if ($p =~ m{^/} && defined $cwd && length $cwd) {
+        (my $base = $cwd) =~ s{/+$}{};
+        $rel = substr $p, length("$base/") if index($p, "$base/") == 0;
+    }
+    for my $f (@{ $unit->{files} // [] }) {
+        my $nf = _norm($f) // next;
+        $nf =~ s{^/+}{};
+        return $f if $rel eq $nf || substr("/$p", -length("/$nf")) eq "/$nf";
+    }
+    return undef;
+}
+
+# "./"와 겹친 "/"를 정리합니다. ".."이 들어간 경로는 판정하지 않습니다(undef).
+sub _norm {
+    my ($p) = @_;
+    return undef unless defined $p && length $p;
+    $p =~ s/^\s+|\s+$//g;
+    return undef if grep { $_ eq '..' } split m{/+}, $p;
+    $p =~ s{/+}{/}g;
+    1 while $p =~ s{(^|/)\./}{$1};
+    return length $p ? $p : undef;
+}
+
+# ---- 서브에이전트: 테스트 실행 뒤 ----
+sub after_bash {
+    my ($self, $ctx, $state, $flow) = @_;
+    return undef unless $ctx->is_subagent;
+    my $unit = $self->agent_unit($state, $ctx->agent_id) or return undef;
+    return undef unless $self->is_code($unit) && $self->is_test_run($unit, $ctx->bash_command);
+    my $r = $self->result;
+    my @codes = $ctx->bash_stdout =~ /dev-flow-exit=(\d+)/g;
+    return $r->add_context('[dev-flow] 테스트 결과에서 `dev-flow-exit=숫자`를 찾지 못해 기록하지 않았습니다. 테스트는 `'
+        . $self->run_command($unit) . '` 형식으로 다시 실행합니다.') unless @codes;
+    my $tdd = $self->tdd($state, $unit->{id});
+    my $msg = $tdd->record_run($codes[-1]);
+    $self->save_work($state);
+    return $r->add_context("[dev-flow] $unit->{id} 테스트 결과(종료 코드 $codes[-1]): $msg 지금 단계: " . $tdd->stage);
 }
 
 # ---- 답을 받은 뒤: 에이전트 상한 올리기 ----

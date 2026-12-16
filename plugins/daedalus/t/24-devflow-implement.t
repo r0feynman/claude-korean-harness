@@ -139,10 +139,9 @@ is pre({ tool_name => 'Agent', tool_input => { subagent_type => 'general-purpose
 is pre({ tool_name => 'Task', tool_input => { subagent_type => 'general-purpose', prompt => ': dev-flow unit U2' } })->{code}, 0, '단위를 알린 Task도 통과';
 is pre({ tool_name => 'Agent', tool_input => { subagent_type => 'Explore' } })->{code}, 0, '읽기 전용 에이전트는 통과';
 
-# ---- 하위 에이전트는 이 단위에서 막지 않음 ----
-is sub_pre({ tool_name => 'Write', tool_input => { file_path => "$work/lib/A.pm" } })->{code}, 0, '서브에이전트의 코드 Write는 통과';
-is sub_pre({ tool_name => 'Edit', tool_input => { file_path => 't/a.t' } })->{code}, 0, '서브에이전트의 테스트 Edit은 통과';
-is sub_pre({ tool_name => 'Bash', tool_input => { command => 'rm -rf tmp' } })->{code}, 0, '서브에이전트의 바꾸는 Bash는 통과';
+# ---- 하위 에이전트: 바꾸지 않는 도구는 통과 (단위 규칙은 U9 절에서 확인) ----
+is sub_pre({ tool_name => 'Read', tool_input => { file_path => "$work/lib/A.pm" } })->{code}, 0, '서브에이전트의 읽기는 통과';
+is sub_pre({ tool_name => 'Bash', tool_input => { command => 'ls -la' } })->{code}, 0, '서브에이전트의 읽기 전용 Bash는 통과';
 
 ok !-e "$home/.claude/harness/logs/errors.log", '훅 실행 중 오류 기록이 없음'
     or diag do { open my $fh, '<', "$home/.claude/harness/logs/errors.log"; local $/; <$fh> };
@@ -332,6 +331,148 @@ sub answer_more { ctx_of(run_hook($home, 'PostToolUse', answered_input({ $more[0
     seed(phase => 'plan', plan => sample_plan(0), agents => agents());
     is agent_pre('general-purpose', ': dev-flow unit U1')->{code}, 2, '계획 단계는 쓰기 에이전트를 막음';
     is pending(), 0, '단계에서 막힌 에이전트는 예약하지 않음';
+}
+
+# =========================== U9: 서브에이전트 TDD 관문 ===========================
+
+# ---- 훅 도우미 ----
+sub as_pre  { my ($id, $in) = @_; run_hook($home, 'PreToolUse',  { cwd => $work, agent_id => $id, agent_type => 'general-purpose', %$in }) }
+sub as_post { my ($id, $in) = @_; run_hook($home, 'PostToolUse', { cwd => $work, agent_id => $id, agent_type => 'general-purpose', %$in }) }
+sub as_write { my ($id, $path) = @_; as_pre($id, { tool_name => 'Write', tool_input => { file_path => $path, content => 'x' } }) }
+sub as_bash  { my ($id, $cmd) = @_; as_pre($id, { tool_name => 'Bash', tool_input => { command => $cmd } }) }
+# 신호는 PreToolUse를 통과한 뒤 PostToolUse에서 처리합니다.
+sub as_signal {
+    my ($id, $cmd) = @_;
+    my $in = { tool_name => 'Bash', tool_input => { command => $cmd } };
+    my $pre = defined $id ? as_pre($id, $in) : pre($in);
+    is $pre->{code}, 0, "신호 PreToolUse 통과: $cmd";
+    return ctx_of(defined $id ? as_post($id, $in) : run_hook($home, 'PostToolUse', { cwd => $work, %$in }));
+}
+# 테스트 실행 결과: stdout을 주고 PostToolUse 안내를 돌려받음
+sub as_run {
+    my ($id, $cmd, $stdout) = @_;
+    ctx_of(as_post($id, { tool_name => 'Bash', tool_input => { command => $cmd }, tool_response => { stdout => $stdout, stderr => '' } }));
+}
+sub unit_of { state()->{work}{ $_[0] } // {} }
+my $RUN = 'prove -l t/a.t; echo "dev-flow-exit=$?"';
+
+{
+    local $home = new_home();
+    seed(phase => 'implement', plan => sample_plan());
+    is agent_pre('general-purpose', '가장 먼저 `: dev-flow unit U1`을 실행합니다')->{code}, 0, '메인 세션이 U1을 배정';
+    sub_start('agent-1');
+
+    # 묶기 전
+    my $r = as_write('agent-1', "$work/t/a.t");
+    is $r->{code}, 2, '단위를 알리기 전 서브에이전트의 쓰기는 막음';
+    like $r->{err}, qr/먼저 `: dev-flow unit <단위>`를 실행해 맡은 단위를 알립니다/, '단위를 먼저 알리라고 안내';
+    is as_bash('agent-1', 'touch x')->{code}, 2, '단위를 알리기 전 바꾸는 Bash도 막음';
+    is as_bash('agent-1', 'ls')->{code}, 0, '단위를 알리기 전에도 읽기 전용 Bash는 통과';
+
+    # 메인 세션이 보내면 안내만
+    like as_signal(undef, ': dev-flow unit U1'), qr/작업 단위를 맡은 서브에이전트가 보냅니다/, '메인 세션의 unit 신호는 안내만';
+    ok !defined unit_of('U1')->{agent}, '메인 세션의 신호로는 묶지 않음';
+
+    # 묶기
+    my $msg = as_signal('agent-1', ': dev-flow unit U1');
+    is unit_of('U1')->{agent}, 'agent-1', 'unit 신호로 에이전트를 단위에 묶음';
+    is unit_of('U1')->{tdd}{stage}, 'red', '코드 단위는 TDD 상태를 red로 시작';
+    like $msg, qr/U1/, '맡은 단위를 알림';
+    like $msg, qr/lib\/A\.pm, t\/a\.t/, '고칠 수 있는 파일 목록';
+    like $msg, qr/red.*green.*refactor/s, 'TDD 순서 안내';
+    like $msg, qr/^\Q$RUN\E$/m, '테스트 실행 명령 형식 안내';
+    like $msg, qr/cd <폴더> && /, 'cd 앞붙이기 안내';
+    like $msg, qr/: dev-flow done U1/, '끝낼 때 보낼 신호 안내';
+
+    # 다른 에이전트, 맡기지 않은 단위, 없는 단위
+    like as_signal('agent-2', ': dev-flow unit U1'), qr/다른 에이전트/, '다른 에이전트가 맡은 단위는 묶지 않음';
+    is unit_of('U1')->{agent}, 'agent-1', '여전히 agent-1에게 묶임';
+    like as_signal('agent-2', ': dev-flow unit U2'), qr/맡기지 않았/, '메인 세션이 맡기지 않은 단위는 묶지 않음';
+    ok !defined unit_of('U2')->{agent}, 'U2는 묶이지 않음';
+    like as_signal('agent-2', ': dev-flow unit U9'), qr/계획에 없/, '계획에 없는 단위는 묶지 않음';
+    like as_signal('agent-2', ': dev-flow unit'), qr/단위 이름/, '단위 이름이 없으면 안내';
+    is as_write('agent-2', "$work/t/a.t")->{code}, 2, '묶이지 않은 에이전트는 여전히 막음';
+
+    # red
+    $r = as_write('agent-1', "$work/lib/A.pm");
+    is $r->{code}, 2, 'red에서 구현 파일 쓰기는 막음';
+    like $r->{err}, qr/red 단계/, 'red 단계라서 막았다고 알림';
+    is as_write('agent-1', "$work/t/a.t")->{code}, 0, 'red에서 테스트 파일 쓰기는 통과';
+    is as_pre('agent-1', { tool_name => 'Edit', tool_input => { file_path => 't/a.t' } })->{code}, 0, '상대 경로 테스트 Edit도 통과';
+    $r = as_write('agent-1', "$work/lib/C.pm");
+    is $r->{code}, 2, '계획에 없는 파일은 막음';
+    like $r->{err}, qr/계획에 없는 파일입니다. 메인 세션에 계획 수정을 요청합니다/, '계획 수정을 요청하라고 안내';
+    is as_write('agent-1', "$work/t/zz.t")->{code}, 2, '계획에 없는 테스트 파일도 막음';
+    is as_write('agent-1', "$work/plugins/daedalus/t/a.t")->{code}, 0, '하위 폴더 기준 경로도 같은 파일로 봄';
+    like as_write('agent-1', "$work/plugins/daedalus/lib/A.pm")->{err}, qr/red 단계/, '하위 폴더 기준 구현 파일도 red 규칙으로 판정';
+    is as_write('agent-1', "$work/xlib/A.pm")->{code}, 2, '경로 조각 경계가 다르면 다른 파일';
+
+    $r = as_bash('agent-1', 'rm -rf x');
+    is $r->{code}, 2, 'red에서 다른 바꾸는 Bash는 막음';
+    like $r->{err}, qr/red 단계에서는 테스트를 쓰고 실행하는 일만 합니다/, 'red Bash 이유';
+    is as_bash('agent-1', $RUN)->{code}, 0, 'red에서 테스트 실행 명령은 통과';
+    is as_bash('agent-1', "cd $work/plugins/daedalus && $RUN")->{code}, 0, 'cd를 앞에 붙인 테스트 실행 명령도 통과';
+    is as_bash('agent-1', "cd x; rm -rf y && $RUN")->{code}, 2, 'cd 자리에 다른 명령을 끼우면 막음';
+    is as_bash('agent-1', "prove -l t/b.t; echo \"dev-flow-exit=\$?\"")->{code}, 2, '다른 단위의 테스트 명령은 막음';
+    is as_bash('agent-1', 'git status')->{code}, 0, 'red에서도 읽기 전용 Bash는 통과';
+
+    # 같은 에이전트가 다시 보내도 TDD 상태를 지우지 않음
+    unlike as_signal('agent-1', ': dev-flow unit U1'), qr/다른 에이전트/, '같은 에이전트가 다시 보내면 괜찮음';
+
+    # red → green
+    is as_run('agent-1', 'ls', "a\n"), '', '테스트 명령이 아닌 Bash는 기록하지 않음';
+    $msg = as_run('agent-1', $RUN, "not ok 1\ndev-flow-exit=1\n");
+    is unit_of('U1')->{tdd}{stage}, 'green', '실패하면 green으로';
+    like $msg, qr/red를 확인했습니다/, 'record_run 안내를 돌려줌';
+    like $msg, qr/지금 단계: green/, '지금 단계를 알림';
+    is unit_of('U1')->{agent}, 'agent-1', '기록 뒤에도 묶임 유지';
+
+    # green
+    $r = as_write('agent-1', "$work/t/a.t");
+    is $r->{code}, 2, 'green에서 테스트 파일은 막음';
+    like $r->{err}, qr/green 단계/, 'green 잠금 이유';
+    is as_write('agent-1', "$work/lib/A.pm")->{code}, 0, 'green에서 구현 파일은 통과';
+    is as_bash('agent-1', 'rm -rf tmp')->{code}, 0, 'green에서는 다른 바꾸는 Bash도 통과';
+
+    $msg = as_run('agent-1', $RUN, "ok 1\n");
+    like $msg, qr/dev-flow-exit/, '종료 코드를 못 읽으면 형식을 다시 안내';
+    is unit_of('U1')->{tdd}{stage}, 'green', '못 읽으면 단계를 바꾸지 않음';
+
+    $msg = as_run('agent-1', "cd $work && $RUN", "dev-flow-exit=1 (이전)\nok 1\ndev-flow-exit=0\n");
+    is unit_of('U1')->{tdd}{stage}, 'refactor', '마지막 종료 코드 0이면 refactor로';
+    like $msg, qr/green을 확인했습니다/, 'green 확인 안내';
+
+    # refactor
+    is unit_of('U1')->{tdd}{stale}, 0, 'refactor 시작은 stale 아님';
+    is as_write('agent-1', "$work/plugins/daedalus/lib/A.pm")->{code}, 0, 'refactor에서 구현 파일 통과';
+    is unit_of('U1')->{tdd}{stale}, 1, 'refactor에서 고치면 stale';
+    is as_write('agent-1', "$work/t/a.t")->{code}, 0, 'refactor에서 테스트 파일도 통과';
+    as_run('agent-1', $RUN, "dev-flow-exit=0\n");
+    is unit_of('U1')->{tdd}{stale}, 0, '다시 통과하면 stale 해제';
+    is unit_of('U1')->{tdd}{stage}, 'refactor', '여전히 refactor';
+
+    # 이미 단위를 맡은 에이전트는 다른 단위를 묶지 않음
+    seed(phase => 'implement', plan => sample_plan(), work => { %{ state()->{work} }, U2 => { status => 'active' } });
+    like as_signal('agent-1', ': dev-flow unit U2'), qr/이미 U1/, '한 에이전트는 단위 하나만 맡음';
+    ok !defined unit_of('U2')->{agent}, 'U2는 묶이지 않음';
+
+    ok !-e "$home/.claude/harness/logs/errors.log", '훅 실행 중 오류 기록이 없음 (TDD 관문)'
+        or diag do { open my $fh, '<', "$home/.claude/harness/logs/errors.log"; local $/; <$fh> };
+}
+
+# ---- 문서 단위는 TDD 없이 파일 목록만 봄 ----
+{
+    local $home = new_home();
+    seed(phase => 'implement', plan => sample_plan(),
+        work => { map({ ($_ => { status => 'done' }) } qw(U1 U2 U3)), U4 => { status => 'active' } });
+    my $msg = as_signal('doc-1', ': dev-flow unit U4');
+    is unit_of('U4')->{agent}, 'doc-1', '문서 단위도 묶음';
+    ok !exists unit_of('U4')->{tdd}, '문서 단위는 TDD 상태가 없음';
+    like $msg, qr/README\.md/, '파일 목록 안내';
+    like $msg, qr/: dev-flow done U4/, '끝낼 때 보낼 신호 안내';
+    is as_write('doc-1', "$work/README.md")->{code}, 0, '문서 단위의 파일은 바로 통과';
+    like as_write('doc-1', "$work/lib/A.pm")->{err}, qr/계획에 없는 파일입니다/, '목록에 없는 파일은 막음';
+    is as_bash('doc-1', 'rm -rf tmp')->{code}, 0, '문서 단위는 Bash를 막지 않음';
 }
 
 done_testing;
