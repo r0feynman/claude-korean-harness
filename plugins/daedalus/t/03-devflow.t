@@ -79,8 +79,9 @@ like run_hook($home, 'PostToolUse', { tool_name => 'Bash', tool_input => { comma
 is run_hook($home, 'PreToolUse', ask_input(@end))->{code}, 0, '조건을 갖추면 종료 질문 통과 (형식 검사 제외)';
 $r = run_hook($home, 'PostToolUse', { %{ answered_input({ $end[0][1] => '마치기 (추천)' }, @end) }, prompt_id => 'p4' });
 like $r->{json}{hookSpecificOutput}{additionalContext}, qr/저장 위치: DB/, '마치면 정한 내용을 정리해 줌';
-is phase(), 'idle', '마치면 대기 단계로';
-is run_hook($home, 'PreToolUse', { %$write, prompt_id => 'p4' })->{code}, 0, '인터뷰를 마친 요청에서는 바로 수정 가능';
+is phase(), 'plan', '마치면 계획 단계로';
+is run_hook($home, 'PreToolUse', { tool_name => 'Write', tool_input => { file_path => 'docs/plans/x.md' }, prompt_id => 'p4' })->{code}, 0, '계획 단계에서 계획서 쓰기는 통과';
+is run_hook($home, 'PreToolUse', { tool_name => 'Write', tool_input => { file_path => 'lib/x.pm' }, prompt_id => 'p4' })->{code}, 2, '계획 단계에서 코드 쓰기는 막음';
 
 # ---- 신호: requirement, cancel, 잘못된 신호 ----
 run_hook($home, 'PreToolUse', { tool_name => 'Bash', tool_input => { command => ': dev-flow requirement "결제 기능"' }, prompt_id => 'p5' });

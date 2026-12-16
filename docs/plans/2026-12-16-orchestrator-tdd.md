@@ -13,7 +13,7 @@
 | U3 | 코드 | - | lib/Harness/DevFlow/TddUnit.pm, t/09-tdd-unit.t | prove -l t/09-tdd-unit.t |
 | U4 | 코드 | - | lib/Harness/Context.pm, lib/Harness/Result.pm, t/01-core.t | prove -l t/01-core.t |
 | U5 | 코드 | - | lib/Harness/Module/DevFlow.pm, lib/Harness/DevFlow/Phase.pm, etc/modules.conf, hooks/hooks.json, t/03-devflow.t | prove -l t/03-devflow.t |
-| U6 | 코드 | U1, U4, U5 | lib/Harness/DevFlow/Phase/Plan.pm, lib/Harness/DevFlow/MainPolicy.pm, lib/Harness/DevFlow/Protocol.pm, lib/Harness/DevFlow/Phase/Interview.pm, lib/Harness/Module/DevFlow.pm, etc/dev-flow.conf, t/06-interview.t, t/23-devflow-plan.t | prove -l t/23-devflow-plan.t t/06-interview.t |
+| U6 | 코드 | U1, U4, U5 | lib/Harness/DevFlow/Phase/Plan.pm, lib/Harness/DevFlow/MainPolicy.pm, lib/Harness/DevFlow/Protocol.pm, lib/Harness/DevFlow/Phase/Interview.pm, lib/Harness/Module/DevFlow.pm, etc/dev-flow.conf, t/03-devflow.t, t/06-interview.t, t/23-devflow-plan.t | prove -l t/23-devflow-plan.t t/06-interview.t t/03-devflow.t |
 | U7 | 코드 | U6 | lib/Harness/DevFlow/Phase/Implement.pm, lib/Harness/Module/DevFlow.pm, t/24-devflow-implement.t | prove -l t/24-devflow-implement.t |
 | U8 | 코드 | U2, U7 | lib/Harness/DevFlow/Phase/Implement.pm, lib/Harness/DevFlow/Protocol.pm, lib/Harness/Module/DevFlow.pm, t/24-devflow-implement.t | prove -l t/24-devflow-implement.t |
 | U9 | 코드 | U3, U8 | lib/Harness/DevFlow/Phase/Implement.pm, t/24-devflow-implement.t | prove -l t/24-devflow-implement.t |

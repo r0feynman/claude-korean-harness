@@ -4,6 +4,7 @@ package Harness::DevFlow::Phase::Interview;
 #   point 신호: 모호 지점을 기록하고 질문할지 가정할지 판정합니다 (Point).
 #   인터뷰 종료 조건: 분류표가 있고, 가정을 모두 확인받았고, 모호도가 기준 이하일 것.
 #   모호도가 기준을 넘으면 사용자가 "모호한 채로 마치기"를 직접 골랐을 때만 끝납니다.
+#   인터뷰를 마치면 구현 계획 단계(plan)로 넘어갑니다. 인터뷰 기록은 상태에 남깁니다.
 use strict;
 use warnings;
 use utf8;
@@ -197,17 +198,21 @@ sub after_question {
     my $decided = join "\n", map { "- $_->{header}: $_->{answer}" } grep { $_->{header} ne ASSUME_HEADER } @log;
     my $assumed = join "\n", map { "- $_->{text}: $_->{assumption}" } $self->assumptions($d);
     my $table = $d->{table} ? $self->{clarity}->render($d->{table}) : '(없음)';
-    $flow->finish($state, $ctx, ambiguity => $a, forced => $forced ? 1 : 0);
+    $d->{ambiguity} = $a;
+    $d->{forced}    = $forced ? 1 : 0;
+    $self->save($state, $d);
+    $flow->go($state, 'plan');    # 제목, 종류, 인터뷰 기록은 상태에 남겨 계획 단계에서 씁니다.
     my $note = $forced ? "\n사용자가 모호도가 기준을 넘은 채로 마치기로 했습니다. 남은 모호함을 구현할 때 주의합니다." : '';
     return $r->add_context(<<"EOF");
-[dev-flow] 인터뷰를 마쳤습니다. 이번 요청에서는 작업을 진행할 수 있습니다.$note
+[dev-flow] 인터뷰를 마쳤습니다.$note
 분류표: $table
 모호도: $a
 정한 내용:
 @{[ length $decided ? $decided : '- (없음)' ]}
 가정:
 @{[ length $assumed ? $assumed : '- (없음)' ]}
-다음 단계(구현 계획)는 아직 하네스에 없습니다. 사용자가 이미 다음 할 일을 정했다면 그대로 진행하고, 정하지 않았다면 AskUserQuestion으로 확인합니다.
+다음은 구현 계획 단계입니다.
+@{[ $flow->phase('plan')->rules =~ s{\n\z}{}r ]}
 EOF
 }
 

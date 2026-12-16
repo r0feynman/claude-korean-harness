@@ -72,11 +72,17 @@ my $done = $r->{json}{hookSpecificOutput}{additionalContext};
 like $done, qr/모호도가 기준을 넘은 채로 마치기로/, '강제 종료를 알림';
 like $done, qr/끄기 설정: 설정에 끄기 스위치를 둔다/, '가정 목록을 정리';
 like $done, qr/분류표: 목표 명확/, '분류표를 정리';
-is state()->{phase}, 'idle', '강제 종료 뒤 대기 단계';
-is state()->{last_requirement}{forced}, 1, '강제 종료 여부를 기록';
-is run_hook($home, 'PreToolUse', { tool_name => 'Write', tool_input => {}, prompt_id => 'p3' })->{code}, 0, '종료한 요청에서는 수정 가능';
+like $done, qr/다음은 구현 계획 단계입니다/, '다음은 구현 계획 단계라고 알림';
+is state()->{phase}, 'plan', '강제 종료 뒤 계획 단계';
+is state()->{interview}{forced}, 1, '강제 종료 여부를 기록';
+is state()->{title}, '알림', '계획 단계로 가도 제목은 남김';
+is run_hook($home, 'PreToolUse', { tool_name => 'Write', tool_input => { file_path => 'docs/plans/x.md' }, prompt_id => 'p3' })->{code}, 0, '계획 단계에서 계획서 쓰기는 가능';
+is run_hook($home, 'PreToolUse', { tool_name => 'Write', tool_input => { file_path => 'lib/x.pm' }, prompt_id => 'p3' })->{code}, 2, '계획 단계에서 코드 쓰기는 막음';
+like run_hook($home, 'PreToolUse', bash(': dev-flow table 목표=명확', 'p3'))->{err}, qr/지금 단계\(plan\)에서 쓸 수 없습니다/, '계획 단계에서 table 신호는 막음';
 
 # ---- 대기 단계에서 인터뷰 신호는 막음 ----
+run_hook($home, 'PreToolUse', bash(': dev-flow cancel', 'p3'));
+is state()->{phase}, 'idle', 'cancel 뒤 대기 단계';
 like run_hook($home, 'PreToolUse', bash(': dev-flow table 목표=명확', 'p4'))->{err}, qr/지금 단계\(idle\)에서 쓸 수 없습니다/, '대기 단계에서 table 신호는 막음';
 is post(': dev-flow point "x" 영향=3 불확실성=3'), '', '대기 단계의 PostToolUse에서는 아무 일도 하지 않음';
 is run_hook($home, 'PostToolUse', bash('ls'))->{out}, '', '일반 Bash의 PostToolUse는 조용히 통과';

@@ -1,13 +1,13 @@
 package Harness::Module::DevFlow;
-# 요구사항 흐름 모듈입니다. 대기(idle), 이해 확인(confirm), 인터뷰(interview) 단계를 오갑니다.
+# 요구사항 흐름 모듈입니다. 단계 순서: 대기(idle) → 이해 확인(confirm) → 인터뷰(interview) → 구현 계획(plan) → 구현(implement).
 # 이 클래스는 지금 단계 객체에 일을 넘기고 단계 전환만 기록합니다. 단계별 규칙은 각 Phase 클래스에 있습니다.
-# 새 단계(예: 이슈 작성, 구현 계획)를 붙일 때는 Phase 클래스를 만들고 PHASES에 한 줄 더하면 됩니다.
+# 새 단계(예: 이슈 작성)를 붙일 때는 Phase 클래스를 만들고 PHASES에 한 줄 더하면 됩니다.
 #
 # 신호 명령: Bash로 `: dev-flow <동작> [인자]`를 실행합니다.
 #   requirement: 새 요구사항. 이해 확인 → 인터뷰를 거칩니다.
 #   deliverable: 결과물(조사 보고서, 문서, 아티팩트 등)을 만드는 요청. 이해 확인만 거치고 인터뷰는 하지 않습니다.
 #   공통 신호(task, requirement, deliverable, cancel)는 PreToolUse에서 바로 처리합니다.
-#   단계 전용 신호(예: 인터뷰의 table, point)는 PostToolUse에서 단계 객체가 처리하고 결과를 Claude에게 알려 줍니다.
+#   단계 전용 신호(예: 인터뷰의 table, point, 계획의 plan)는 PostToolUse에서 단계 객체가 처리하고 결과를 Claude에게 알려 줍니다.
 #   하위 에이전트(서브에이전트)는 공통 신호를 보낼 수 없습니다(막음). 흐름은 메인 세션만 바꿉니다.
 #
 # 단계 객체로 넘기는 일:
@@ -23,11 +23,13 @@ use Harness::DevFlow::Protocol qw(parse_signal);
 use Harness::DevFlow::Phase::Idle;
 use Harness::DevFlow::Phase::Confirm;
 use Harness::DevFlow::Phase::Interview;
+use Harness::DevFlow::Phase::Plan;
 
 use constant PHASES => [
     'Harness::DevFlow::Phase::Idle',
     'Harness::DevFlow::Phase::Confirm',
     'Harness::DevFlow::Phase::Interview',
+    'Harness::DevFlow::Phase::Plan',
 ];
 use constant COMMON_SIGNALS => { map { $_ => 1 } qw(task requirement deliverable cancel) };
 
@@ -47,7 +49,7 @@ sub go { my ($self, $state, $name) = @_; $state->set(phase => $name, phase_since
 
 sub start {
     my ($self, $state, $title, $kind) = @_;
-    $state->del(qw(summary answers interview));
+    $state->del(qw(summary answers interview plan));
     $state->set(kind => $kind // 'requirement');
     $state->set(title => $title) if defined $title && length $title;
     $self->go($state, 'confirm');
@@ -82,7 +84,7 @@ sub on_pre_tool_use {
         }
         return undef if $self->current($state)->handles_signal($act);    # PostToolUse에서 처리
         return $self->result->block("[dev-flow] `$act` 신호는 지금 단계(" . $self->current($state)->name
-            . ")에서 쓸 수 없습니다. 공통 신호: task, requirement <제목>, deliverable <제목>, cancel. 인터뷰 단계 신호: table, point.");
+            . ")에서 쓸 수 없습니다. 공통 신호: task, requirement <제목>, deliverable <제목>, cancel. 인터뷰 단계 신호: table, point. 계획 단계 신호: plan <경로>.");
     }
     my $phase = $self->current($state);
     return $ctx->is_subagent ? $phase->before_subagent_tool($ctx, $state, $self) : $phase->before_tool($ctx, $state, $self);
@@ -116,7 +118,7 @@ sub common_signal {
         $self->start($state, $arg, $act);
     }
     elsif ($act eq 'cancel') {
-        $state->del(qw(title summary answers interview kind));
+        $state->del(qw(title summary answers interview kind plan));
         $self->go($state, 'idle');
         $state->set(classified_prompt => $ctx->prompt_id) if defined $ctx->prompt_id;
     }
