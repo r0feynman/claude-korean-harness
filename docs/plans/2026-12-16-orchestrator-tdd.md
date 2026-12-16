@@ -17,7 +17,7 @@
 | U7 | 코드 | U6 | lib/Harness/DevFlow/Phase/Implement.pm, lib/Harness/Module/DevFlow.pm, t/24-devflow-implement.t | prove -l t/24-devflow-implement.t |
 | U8 | 코드 | U2, U7 | lib/Harness/DevFlow/Phase/Implement.pm, lib/Harness/DevFlow/Protocol.pm, lib/Harness/Module/DevFlow.pm, etc/dev-flow.conf, t/24-devflow-implement.t | prove -l t/24-devflow-implement.t |
 | U9 | 코드 | U3, U8 | lib/Harness/DevFlow/Phase/Implement.pm, t/24-devflow-implement.t | prove -l t/24-devflow-implement.t |
-| U10 | 코드 | U9 | lib/Harness/DevFlow/Phase/Implement.pm, lib/Harness/Module/DevFlow.pm, t/24-devflow-implement.t | prove -l t/24-devflow-implement.t |
+| U10 | 코드 | U9 | lib/Harness/DevFlow/Phase/Implement.pm, lib/Harness/Module/DevFlow.pm, etc/dev-flow.conf, t/24-devflow-implement.t | prove -l t/24-devflow-implement.t |
 | U11 | 문서 | U10 | ../../README.md, ../../WORKLOG.md | 메인 세션이 README의 dev-flow 절과 작업 일지를 고치고 읽어서 확인한다 |
 
 ## 진행 순서

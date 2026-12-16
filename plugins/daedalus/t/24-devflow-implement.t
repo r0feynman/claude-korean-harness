@@ -475,4 +475,206 @@ my $RUN = 'prove -l t/a.t; echo "dev-flow-exit=$?"';
     is as_bash('doc-1', 'rm -rf tmp')->{code}, 0, '문서 단위는 Bash를 막지 않음';
 }
 
+# =========================== U10: 단위 완료와 전체 완료 ===========================
+
+sub stop_as { my ($id, $active) = @_; run_hook($home, 'SubagentStop', { cwd => $work, agent_id => $id, agent_type => 'general-purpose', stop_hook_active => $active ? JSON::PP::true : JSON::PP::false }) }
+sub decision { (($_[0]{json} // {})->{decision}) // '' }
+my @ALL_DONE = map { ($_ => { status => 'done' }) } qw(U1 U2 U3 U4);
+
+like do { open my $fh, '<:encoding(UTF-8)', "$TestKit::ROOT/etc/dev-flow.conf" or die; local $/; <$fh> },
+    qr/^assign_ttl\s*=\s*600$/m, 'dev-flow.conf에 assign_ttl 기본값';
+
+# ---- 코드 단위 done ----
+{
+    local $home = new_home();
+    seed(phase => 'implement', plan => sample_plan());
+    agent_pre('general-purpose', ': dev-flow unit U1');
+    ok state()->{work}{U1}{assigned_at}, '배정할 때 assigned_at 기록';
+    sub_start('a1');
+    as_signal('a1', ': dev-flow unit U1');
+
+    like as_signal('a1', ': dev-flow done U1'), qr/red 단계입니다/, 'red에서는 done을 거부';
+    is unit_of('U1')->{status}, 'active', '거부하면 그대로 active';
+    like as_signal(undef, ': dev-flow done U1'), qr/red 단계입니다/, '메인 세션이 보내도 코드 단위는 TDD를 통과해야 함';
+    like as_signal('a2', ': dev-flow done U1'), qr/맡은 단위만/, '다른 서브에이전트는 남의 단위를 끝낼 수 없음';
+
+    as_write('a1', "$work/t/a.t");
+    as_run('a1', $RUN, "dev-flow-exit=1\n");
+    like as_signal('a1', ': dev-flow done U1'), qr/green 단계입니다/, 'green에서도 done을 거부';
+    as_write('a1', "$work/lib/A.pm");
+    as_run('a1', $RUN, "dev-flow-exit=0\n");
+    as_write('a1', "$work/lib/A.pm");
+    like as_signal('a1', ': dev-flow done U1'), qr/다시 돌려 통과/, 'refactor에서 stale이면 거부';
+    as_run('a1', $RUN, "dev-flow-exit=0\n");
+
+    my $msg = as_signal('a1', ': dev-flow done U1');
+    like $msg, qr/U1.*끝냈습니다/, 'refactor이고 stale이 아니면 끝냄';
+    is unit_of('U1')->{status}, 'done', 'status done';
+    is unit_of('U1')->{tdd}{stage}, 'done', 'tdd도 done';
+    ok !exists unit_of('U1')->{agent}, '에이전트 묶음을 풂';
+    like $msg, qr/\| U1 \| 코드 \| 완료 \|/, '진행 표에 완료';
+    like $msg, qr/\| U2 \| 코드 \| 대기 \|/, '진행 표에 남은 단위';
+    like $msg, qr/지금 시작할 수 있는 단위: U2/, '이제 시작할 수 있는 단위';
+    like $msg, qr/사용자에게 진행 표를 보여 줍니다/, '진행 표를 보여 주라고 안내';
+    unlike $msg, qr/dev-flow complete/, '남은 단위가 있으면 complete 안내는 없음';
+    like as_signal('a1', ': dev-flow done U1'), qr/이미 끝났/, '끝난 단위는 다시 끝내지 않음';
+    is as_write('a1', "$work/lib/A.pm")->{code}, 2, '끝낸 뒤에는 묶음이 풀려 쓰기를 막음';
+
+    is decision(stop_as('a1')), '', '단위를 끝낸 에이전트의 SubagentStop은 막지 않음';
+    is running(), 0, '끝난 에이전트는 개수에서 빠짐';
+    like as_signal(undef, ': dev-flow done U9'), qr/계획에 없/, '없는 단위';
+    like as_signal(undef, ': dev-flow done'), qr/단위 이름/, '단위 이름이 없으면 안내';
+}
+
+# ---- 문서 단위 done ----
+{
+    local $home = new_home();
+    seed(phase => 'implement', plan => sample_plan(), work => { map({ ($_ => { status => 'done' }) } qw(U1 U2)) });
+    like as_signal(undef, ': dev-flow done U4'), qr/선행/, '선행이 끝나지 않은 단위는 끝낼 수 없음';
+    seed(phase => 'implement', plan => sample_plan(), work => { map({ ($_ => { status => 'done' }) } qw(U1 U2 U3)), U4 => { status => 'active', agent => 'd1' } });
+    like as_signal('d2', ': dev-flow done U4'), qr/맡은 단위만/, '남의 문서 단위도 끝낼 수 없음';
+    my $msg = as_signal('d1', ': dev-flow done U4');
+    is unit_of('U4')->{status}, 'done', '문서 단위는 TDD 없이 바로 끝냄';
+    like $msg, qr/모든 단위가 끝났습니다/, '모두 끝났다고 알림';
+    like $msg, qr/prove -l t\//, '전체 테스트 명령 안내';
+    like $msg, qr/: dev-flow complete/, 'complete 신호 안내';
+
+    seed(phase => 'implement', plan => sample_plan(), work => { map({ ($_ => { status => 'done' }) } qw(U1 U2 U3)) });
+    as_signal(undef, ': dev-flow done U4');
+    is unit_of('U4')->{status}, 'done', '메인 세션은 선행이 끝난 문서 단위를 끝낼 수 있음';
+}
+
+# ---- SubagentStop ----
+{
+    local $home = new_home();
+    seed(phase => 'implement', plan => sample_plan());
+    agent_pre('general-purpose', ': dev-flow unit U1');
+    sub_start('s1');
+    as_signal('s1', ': dev-flow unit U1');
+    as_write('s1', "$work/t/a.t");
+    as_run('s1', $RUN, "dev-flow-exit=1\n");
+
+    my $r = stop_as('s1');
+    is decision($r), 'block', '단위를 끝내지 않은 서브에이전트는 한 번 막음';
+    like $r->{json}{reason}, qr/U1.*끝내지 않았습니다/s, '막는 이유';
+    like $r->{json}{reason}, qr/지금 단계 green/, '지금 단계를 알림';
+    like $r->{json}{reason}, qr/: dev-flow done U1/, 'done 신호 안내';
+    is running(), 1, '막혔으면 아직 실행 중';
+
+    $r = stop_as('s1', 1);
+    is decision($r), '', 'stop_hook_active면 막지 않음';
+    is unit_of('U1')->{status}, 'todo', '단위를 todo로 되돌림';
+    ok !exists unit_of('U1')->{agent}, '묶음을 풂';
+    is unit_of('U1')->{tdd}{stage}, 'green', 'TDD 진행 기록은 남김';
+    is running(), 0, '막지 않았으면 개수에서 빠짐';
+
+    is agent_pre('general-purpose', ': dev-flow unit U1')->{code}, 0, '되돌린 단위는 다시 배정 가능';
+    sub_start('s2');
+    like as_signal('s2', ': dev-flow unit U1'), qr/지금 단계: green/, '다음 에이전트가 TDD 단계를 이어 받음';
+    is decision(stop_as('nobody')), '', '단위를 맡지 않은 에이전트는 막지 않음';
+}
+
+# ---- SubagentStart 안내 ----
+{
+    local $home = new_home();
+    seed(phase => 'implement', plan => sample_plan());
+    my $r = sub_start('n1');
+    is $r->{json}{hookSpecificOutput}{hookEventName}, 'SubagentStart', 'SubagentStart 안내를 JSON으로 냄';
+    my $msg = $r->{json}{hookSpecificOutput}{additionalContext} // '';
+    like $msg, qr/: dev-flow unit <단위>/, '먼저 단위를 알리라고 안내';
+    like $msg, qr/red.*green.*refactor/s, 'TDD 순서 안내';
+    like $msg, qr/dev-flow-exit=\$\?/, '테스트 실행 형식 안내';
+    like $msg, qr/: dev-flow done <단위>/, 'done 신호 안내';
+    seed(phase => 'plan', plan => sample_plan(0));
+    is sub_start('n2')->{out}, '', '구현 단계가 아니면 안내 없음';
+}
+
+# ---- 배정만 되고 묶이지 않은 단위는 assign_ttl 뒤 todo ----
+{
+    local $home = new_home();
+    seed(phase => 'implement', plan => sample_plan(), work => { U1 => { status => 'active', assigned_at => time - 601 } });
+    my $g = prompt_text();
+    like $g, qr/\| U1 \| 코드 \| 대기 \|/, '오래된 배정은 진행 표에서 대기';
+    like $g, qr/지금 시작할 수 있는 단위: U1, U2/, '오래된 배정은 다시 시작할 수 있음';
+    like as_signal('late', ': dev-flow unit U1'), qr/맡기지 않았/, '오래된 배정에는 묶을 수 없음';
+    is agent_pre('general-purpose', ': dev-flow unit U1')->{code}, 0, '오래된 배정은 다시 배정 가능';
+    ok unit_of('U1')->{assigned_at} > time - 60, '다시 배정하면 assigned_at 갱신';
+
+    seed(phase => 'implement', plan => sample_plan(), work => { U1 => { status => 'active', assigned_at => time - 10 } });
+    like agent_pre('general-purpose', ': dev-flow unit U1')->{err}, qr/이미/, '최근 배정은 그대로 active';
+    seed(phase => 'implement', plan => sample_plan(), work => { U1 => { status => 'active', assigned_at => time - 9999, agent => 'b1' } });
+    like prompt_text(), qr/\| U1 \| 코드 \| 진행 중 \|/, '에이전트가 묶인 단위는 시간이 지나도 active';
+}
+
+# ---- complete ----
+{
+    local $home = new_home();
+    seed(phase => 'implement', plan => sample_plan(), work => { U1 => { status => 'done' } });
+    my $msg = as_signal(undef, ': dev-flow complete');
+    like $msg, qr/남은 단위.*U2, U3, U4/s, '남은 단위가 있으면 목록을 알림';
+    is state()->{phase}, 'implement', '남은 단위가 있으면 마치지 않음';
+
+    seed(phase => 'implement', plan => sample_plan(), work => { @ALL_DONE }, agents => { limit => 7, running => {}, pending => [] });
+    like as_signal('c1', ': dev-flow complete'), qr/메인 세션/, '서브에이전트의 complete는 거부';
+    is state()->{phase}, 'implement', '서브에이전트가 보내면 그대로';
+
+    $msg = as_signal(undef, ': dev-flow complete');
+    like $msg, qr/요구사항을 마쳤습니다/, '마쳤다고 알림';
+    like $msg, qr/전체 테스트\(`prove -l t\/`\) 출력과 단위별 진행 표를 증거로/, '증거로 보고하라고 안내';
+    is state()->{phase}, 'idle', '대기 단계로';
+    my $last = state()->{last_requirement};
+    is $last->{title}, '알림', '마친 요구사항 기록';
+    is $last->{plan}, '/work/docs/plans/p.md', '기록에 계획서 경로';
+    is_deeply $last->{units}, { U1 => 'done', U2 => 'done', U3 => 'done', U4 => 'done' }, '기록에 단위별 최종 상태';
+    ok !exists state()->{plan}, 'plan 칸을 지움';
+    ok !exists state()->{work}, 'work 칸을 지움';
+    ok !exists agents()->{limit}, '상한을 되돌림';
+}
+
+# ---- 처음부터 끝까지: 계획 승인 → 단위 둘 배정 → unit → red → green → refactor → done → complete ----
+{
+    local $home = new_home();
+    local $work = tempdir(CLEANUP => 1);
+    seed(phase => 'plan');
+    make_path("$work/docs/plans");
+    open my $fh, '>:encoding(UTF-8)', "$work/docs/plans/e2e.md" or die;
+    print $fh "# 계획\n\n전체 테스트: `prove -l t/`\n\n| 단위 | 종류 | 선행 | 파일 | 테스트 |\n|---|---|---|---|---|\n"
+        . "| U1 | 코드 | - | lib/A.pm, t/a.t | prove -l t/a.t |\n| U2 | 코드 | - | lib/B.pm, t/b.t | prove -l t/b.t |\n";
+    close $fh;
+    like as_signal(undef, ': dev-flow plan docs/plans/e2e.md'), qr/검사를 통과/, '흐름: 계획 검사 통과';
+    run_hook($home, 'PostToolUse', answered_input({ $approve[0][1] => '승인 (추천)' }, @approve));
+    is state()->{phase}, 'implement', '흐름: 승인 뒤 구현 단계';
+
+    for my $u (['U1', 'e1', 'a'], ['U2', 'e2', 'b']) {
+        is agent_pre('general-purpose', "가장 먼저 `: dev-flow unit $u->[0]`을 실행합니다")->{code}, 0, "흐름: $u->[0] 배정";
+        sub_start($u->[1]);
+    }
+    is running(), 2, '흐름: 두 에이전트가 동시에 실행 중';
+    my $last_msg;
+    for my $u (['U1', 'e1', 'a'], ['U2', 'e2', 'b']) {
+        my ($id, $ag, $n) = @$u;
+        my $run = "prove -l t/$n.t; echo \"dev-flow-exit=\$?\"";
+        like as_signal($ag, ": dev-flow unit $id"), qr/지금 단계: red/, "흐름: $id 묶음";
+        is as_write($ag, "$work/lib/\U$n\E.pm")->{code}, 2, "흐름: $id red에서 구현 막음";
+        is as_write($ag, "$work/t/$n.t")->{code}, 0, "흐름: $id 테스트 작성";
+        like as_run($ag, $run, "not ok\ndev-flow-exit=1\n"), qr/지금 단계: green/, "흐름: $id red 확인";
+        is as_write($ag, "$work/lib/\U$n\E.pm")->{code}, 0, "흐름: $id 구현";
+        like as_run($ag, $run, "ok\ndev-flow-exit=0\n"), qr/지금 단계: refactor/, "흐름: $id green 확인";
+        is as_write($ag, "$work/lib/\U$n\E.pm")->{code}, 0, "흐름: $id 정리";
+        like as_run($ag, $run, "ok\ndev-flow-exit=0\n"), qr/끝낼 수 있습니다/, "흐름: $id 정리 뒤 통과";
+        $last_msg = as_signal($ag, ": dev-flow done $id");
+        like $last_msg, qr/$id.*끝냈습니다/, "흐름: $id done";
+        is decision(stop_as($ag)), '', "흐름: $id 에이전트 종료";
+    }
+    like $last_msg, qr/모든 단위가 끝났습니다/, '흐름: 모든 단위 끝남';
+    is running(), 0, '흐름: 실행 중 에이전트 없음';
+    is bash_pre('prove -l t/')->{code}, 0, '흐름: 메인 세션이 전체 테스트 실행';
+    like as_signal(undef, ': dev-flow complete'), qr/요구사항을 마쳤습니다/, '흐름: complete';
+    is state()->{phase}, 'idle', '흐름: 대기 단계로';
+    is_deeply state()->{last_requirement}{units}, { U1 => 'done', U2 => 'done' }, '흐름: 단위별 최종 상태 기록';
+
+    ok !-e "$home/.claude/harness/logs/errors.log", '훅 실행 중 오류 기록이 없음 (흐름)'
+        or diag do { open my $fh2, '<', "$home/.claude/harness/logs/errors.log"; local $/; <$fh2> };
+}
+
 done_testing;

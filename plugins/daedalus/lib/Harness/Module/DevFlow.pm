@@ -93,11 +93,13 @@ sub start {
 sub finish {
     my ($self, $state, $ctx, %extra) = @_;
     my $all = $state->all;
+    my $plan = $all->{plan};
     $state->set(last_requirement => {
         title => $all->{title}, summary => $all->{summary}, answers => $all->{answers},
-        interview => $all->{interview}, kind => $all->{kind}, finished_at => time, %extra,
+        interview => $all->{interview}, kind => $all->{kind}, finished_at => time,
+        (ref $plan eq 'HASH' && defined $plan->{path} ? (plan => $plan->{path}) : ()), %extra,
     });
-    $state->del(qw(title summary answers interview kind));
+    $state->del(qw(title summary answers interview kind plan work));
     $self->reset_agent_limit($state);
     $state->set(classified_prompt => $ctx->prompt_id) if defined $ctx->prompt_id;
     $self->go($state, 'idle');
@@ -120,7 +122,7 @@ sub on_pre_tool_use {
         }
         return undef if $self->current($state)->handles_signal($act);    # PostToolUse에서 처리
         return $self->result->block("[dev-flow] `$act` 신호는 지금 단계(" . $self->current($state)->name
-            . ")에서 쓸 수 없습니다. 공통 신호: task, requirement <제목>, deliverable <제목>, cancel. 인터뷰 단계 신호: table, point. 계획 단계 신호: plan <경로>.");
+            . ")에서 쓸 수 없습니다. 공통 신호: task, requirement <제목>, deliverable <제목>, cancel. 인터뷰 단계 신호: table, point. 계획 단계 신호: plan <경로>. 구현 단계 신호: unit <단위>, done <단위>, complete.");
     }
     my $phase = $self->current($state);
     return $phase->before_subagent_tool($ctx, $state, $self) if $ctx->is_subagent;

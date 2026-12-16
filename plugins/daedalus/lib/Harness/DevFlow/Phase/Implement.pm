@@ -10,6 +10,9 @@ package Harness::DevFlow::Phase::Implement;
 #   TDD 관문: 서브에이전트가 `: dev-flow unit <단위>`를 보내면 그 단위에 묶습니다(work.<단위>.agent).
 #   묶인 서브에이전트는 그 단위의 파일만 고칠 수 있고, 코드 단위는 TddUnit(work.<단위>.tdd)이 red → green → refactor를 지킵니다.
 #   테스트는 `<단위 테스트 명령>; echo "dev-flow-exit=$?"` 형식으로 실행하고, 결과의 종료 코드를 읽어 단계를 옮깁니다.
+#   완료: `: dev-flow done <단위>`로 단위를 끝내고(코드 단위는 TddUnit can_finish를 통과해야 함), 모두 끝나면 메인 세션이
+#   `: dev-flow complete`로 요구사항을 마칩니다. 단위를 끝내지 않은 서브에이전트의 SubagentStop은 한 번 막습니다.
+#   배정만 되고 설정 assign_ttl(초)이 지나도록 에이전트가 묶이지 않은 단위는 todo로 봅니다.
 use strict;
 use warnings;
 use utf8;
@@ -21,7 +24,8 @@ use Harness::DevFlow::TddUnit;
 use constant STATUS_LABEL => { todo => '대기', active => '진행 중', done => '완료' };
 
 sub name    { 'implement' }
-sub signals { qw(unit) }
+sub signals { qw(unit done complete) }
+my %SIGNAL = (unit => 'signal_unit', done => 'signal_done', complete => 'signal_complete');
 
 my %PATH_TOOL = map { $_ => 1 } qw(Write Edit MultiEdit NotebookEdit);
 # 테스트 실행 명령 앞에 붙일 수 있는 `cd <폴더> && `. 폴더 이름에 명령을 끼울 수 있는 글자는 받지 않습니다.
@@ -30,6 +34,8 @@ my $CD = qr{cd\s+(?:"[^"\$`]*"|'[^']*'|[^\s;&|`\$()<>"']+)\s*&&\s*};
 sub init {
     my ($self) = @_;
     $self->{policy} = Harness::DevFlow::MainPolicy->new(config => $self->config, bash => $self->{bash});
+    my $ttl = $self->config->get('assign_ttl', 600);
+    $self->{assign_ttl} = (defined $ttl && $ttl =~ /^\d+$/) ? 0 + $ttl : 600;
 }
 
 sub policy { $_[0]{policy} }
@@ -86,21 +92,37 @@ sub agent_unit {
 sub unit_status {
     my ($self, $state, $id) = @_;
     my $u = $self->work($state)->{$id};
-    return (ref $u eq 'HASH' && $u->{status}) || 'todo';
+    return 'todo' unless ref $u eq 'HASH' && $u->{status};
+    return 'todo' if $self->assignment_expired($u);
+    return $u->{status};
 }
 
-# 단위 하나의 칸을 고칩니다. 주지 않은 칸은 그대로 둡니다.
+# 배정만 되고 assign_ttl이 지나도록 에이전트가 묶이지 않은 단위 (Agent 호출이 다른 훅에 막힌 경우 등)
+sub assignment_expired {
+    my ($self, $u) = @_;
+    return $u->{status} eq 'active' && !defined $u->{agent} && defined $u->{assigned_at}
+        && time - $u->{assigned_at} > $self->{assign_ttl};
+}
+
+# 단위 하나의 칸을 고칩니다. 주지 않은 칸은 그대로 두고, undef로 준 칸은 지웁니다.
 sub set_unit {
     my ($self, $state, $id, %fields) = @_;
     my %work = %{ $self->work($state) };
-    $work{$id} = { %{ $work{$id} // {} }, %fields };
+    my %unit = (%{ $work{$id} // {} }, %fields);
+    delete @unit{ grep { !defined $fields{$_} } keys %fields };
+    $work{$id} = \%unit;
     $state->set(work => \%work);
 }
 
-sub deps_done {
+# 아직 끝나지 않은 단위들 (계획 순서)
+sub remaining_units { my ($self, $state) = @_; grep { $self->unit_status($state, $_) ne 'done' } map { $_->{id} } $self->units($state) }
+
+# 아직 끝나지 않은 선행 단위들
+sub waiting_deps {
     my ($self, $state, $unit) = @_;
-    return !grep { $self->unit_status($state, $_) ne 'done' } @{ $unit->{deps} // [] };
+    return grep { $self->unit_status($state, $_) ne 'done' } @{ $unit->{deps} // [] };
 }
+sub deps_done { my ($self, $state, $unit) = @_; !$self->waiting_deps($state, $unit) }
 
 # 지금 시작할 수 있는 단위: 자신은 todo이고 선행이 모두 done입니다. 계획의 순서를 따릅니다.
 sub ready_units {
@@ -183,7 +205,7 @@ sub before_agent {
     my ($id, $why) = $self->assignable_unit($state, $ctx->tool_input->{prompt});
     return $self->result->block("[dev-flow] 구현 단계에서 쓰기 에이전트 배정을 막았습니다. $why " . $self->ready_text($state))
         unless defined $id;
-    $self->set_unit($state, $id, status => 'active');
+    $self->set_unit($state, $id, status => 'active', assigned_at => time);
     return undef;
 }
 
@@ -207,7 +229,7 @@ sub assignable_unit {
     my $status = $self->unit_status($state, $id);
     return (undef, "`$id`은 이미 끝났습니다.") if $status eq 'done';
     return (undef, "`$id`은 이미 다른 에이전트가 맡고 있습니다.") if $status eq 'active';
-    my @wait = grep { $self->unit_status($state, $_) ne 'done' } @{ $unit->{deps} // [] };
+    my @wait = $self->waiting_deps($state, $unit);
     return (undef, "`$id`의 선행 단위(" . join(', ', @wait) . ')가 아직 끝나지 않았습니다.') if @wait;
     return ($id);
 }
@@ -217,10 +239,16 @@ sub not_in_plan {
     return "`$id`은 계획에 없는 단위입니다. 계획의 단위: " . join(', ', map { $_->{id} } $self->units($state)) . '.';
 }
 
-# ---- 서브에이전트: 단위 알리기 (unit 신호) ----
+# ---- 신호 ----
 sub signal {
     my ($self, $ctx, $state, $flow, $act, $arg) = @_;
-    return undef unless $act eq 'unit';
+    my $method = $SIGNAL{$act} or return undef;
+    return $self->$method($ctx, $state, $flow, $arg);
+}
+
+# ---- 서브에이전트: 단위 알리기 (unit 신호) ----
+sub signal_unit {
+    my ($self, $ctx, $state, $flow, $arg) = @_;
     my $r = $self->result;
     return $r->add_context('[dev-flow] `: dev-flow unit` 신호는 작업 단위를 맡은 서브에이전트가 보냅니다. '
         . '메인 세션은 Agent 프롬프트에 이 신호를 가장 먼저 실행하라는 지시를 넣어 단위를 맡깁니다.') unless $ctx->is_subagent;
@@ -365,6 +393,92 @@ sub after_bash {
     my $msg = $tdd->record_run($codes[-1]);
     $self->save_work($state);
     return $r->add_context("[dev-flow] $unit->{id} 테스트 결과(종료 코드 $codes[-1]): $msg 지금 단계: " . $tdd->stage);
+}
+
+# ---- 단위 끝내기 (done 신호) ----
+sub signal_done {
+    my ($self, $ctx, $state, $flow, $id) = @_;
+    my $r = $self->result;
+    my ($unit, $why) = $self->finishable_unit($ctx, $state, $id);
+    return $r->add_context("[dev-flow] 작업 단위를 끝내지 못했습니다. $why") unless $unit;
+    if ($self->is_code($unit)) {
+        $self->tdd($state, $id)->finish;
+        $self->save_work($state);
+    }
+    $self->set_unit($state, $id, status => 'done', agent => undef, assigned_at => undef);
+    return $r->add_context($self->done_text($state, $unit));
+}
+
+# 돌려주는 값: (단위) 또는 (undef, 이유). 서브에이전트는 자신이 맡은 단위만, 메인 세션은 선행이 끝난 단위를 끝낼 수 있습니다.
+sub finishable_unit {
+    my ($self, $ctx, $state, $id) = @_;
+    return (undef, '단위 이름이 없습니다. `: dev-flow done <단위>`로 보냅니다.') unless defined $id && length $id;
+    my $unit = $self->unit($state, $id) or return (undef, $self->not_in_plan($state, $id));
+    return (undef, "`$id`은 이미 끝났습니다.") if $self->unit_status($state, $id) eq 'done';
+    if ($ctx->is_subagent) {
+        my $mine = $self->agent_unit($state, $ctx->agent_id);
+        return (undef, "서브에이전트는 자신이 맡은 단위만 끝낼 수 있습니다. `$id`을 맡지 않았습니다.")
+            unless $mine && $mine->{id} eq $id;
+    }
+    my @wait = $self->waiting_deps($state, $unit);
+    return (undef, "`$id`의 선행 단위(" . join(', ', @wait) . ')가 아직 끝나지 않았습니다.') if @wait;
+    if ($self->is_code($unit)) {
+        my ($ok, $no) = $self->tdd($state, $id)->can_finish;
+        return (undef, "$id: $no") unless $ok;
+    }
+    return ($unit);
+}
+
+sub done_text {
+    my ($self, $state, $unit) = @_;
+    my $text = "[dev-flow] 작업 단위 $unit->{id}을 끝냈습니다.\n진행 표:\n" . $self->progress_table($state) . "\n"
+        . $self->ready_text($state) . "\n"
+        . "메인 세션은 사용자에게 진행 표를 보여 줍니다. 서브에이전트라면 최종 보고에 이 표를 넣습니다.";
+    return $text if $self->remaining_units($state);
+    my $full = $self->plan($state)->{full_test} // '(없음)';
+    return "$text\n모든 단위가 끝났습니다. 메인 세션은 전체 테스트(`$full`)를 실행해 통과를 확인한 뒤 Bash로 `: dev-flow complete`를 보냅니다.";
+}
+
+# ---- 요구사항 마치기 (complete 신호, 메인 세션) ----
+sub signal_complete {
+    my ($self, $ctx, $state, $flow) = @_;
+    my $r = $self->result;
+    return $r->add_context('[dev-flow] `: dev-flow complete`는 메인 세션이 보냅니다. '
+        . '서브에이전트는 맡은 단위를 `: dev-flow done <단위>`로 끝내고 결과를 보고합니다.') if $ctx->is_subagent;
+    my @left = $self->remaining_units($state);
+    return $r->add_context('[dev-flow] 남은 단위가 있어 요구사항을 마치지 않았습니다. 남은 단위: ' . join(', ', @left) . ".\n"
+        . $self->ready_text($state)) if @left;
+    my $full  = $self->plan($state)->{full_test} // '(없음)';
+    my $table = $self->progress_table($state);
+    my %final = map { ($_->{id} => $self->unit_status($state, $_->{id})) } $self->units($state);
+    $self->flow($flow)->finish($state, $ctx, units => \%final);
+    return $r->add_context("[dev-flow] 요구사항을 마쳤습니다. 전체 테스트(`$full`) 출력과 단위별 진행 표를 증거로 사용자에게 보고합니다.\n"
+        . "진행 표:\n$table");
+}
+
+# ---- 서브에이전트 시작과 끝 ----
+sub on_subagent_start {
+    my ($self, $ctx, $state, $flow) = @_;
+    return $self->result->add_context(<<'EOF');
+[dev-flow] 지금은 구현 단계입니다. 작업 단위를 맡았으면 가장 먼저 Bash로 `: dev-flow unit <단위>`를 실행합니다. 훅이 고칠 수 있는 파일과 지금 단계를 알려 줍니다.
+코드 단위는 TDD 순서를 지킵니다: red(테스트 파일만 고치고 실행해 실패 확인) → green(구현 파일만 고쳐 통과) → refactor(정리 뒤 다시 통과).
+테스트는 `<단위 테스트 명령>; echo "dev-flow-exit=$?"` 형식으로 실행합니다.
+다 끝나면 Bash로 `: dev-flow done <단위>`를 실행합니다. 끝내지 못하면 이유를 보고합니다. 조사만 맡았다면 이 안내는 무시합니다.
+EOF
+}
+
+# 맡은 단위를 끝내지 않고 멈추려 하면 한 번 막습니다. 다시 멈추려 하면(stop_hook_active) 단위를 todo로 되돌려 다른 에이전트가 이어 받게 합니다.
+sub on_subagent_stop {
+    my ($self, $ctx, $state, $flow) = @_;
+    my $unit = $self->agent_unit($state, $ctx->agent_id) or return undef;
+    my $id = $unit->{id};
+    if ($ctx->stop_hook_active) {
+        $self->set_unit($state, $id, status => 'todo', agent => undef, assigned_at => undef);    # tdd 기록은 남깁니다.
+        return undef;
+    }
+    my $stage = $self->is_code($unit) ? $self->tdd($state, $id)->stage : '진행 중';
+    return $self->result->block("[dev-flow] 작업 단위 ${id}을 끝내지 않았습니다. 지금 단계 $stage. "
+        . "끝냈으면 Bash로 `: dev-flow done $id`을 실행하고, 끝내지 못하면 이유를 보고합니다.");
 }
 
 # ---- 답을 받은 뒤: 에이전트 상한 올리기 ----
