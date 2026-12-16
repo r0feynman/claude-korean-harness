@@ -113,7 +113,7 @@ sub broken_config_text {
     return "[projects-workspace] 플러그인 설정의 워크스페이스 폴더 '"
         . Encode::decode('UTF-8', $raw)
         . "'를 쓸 수 없어 프로젝트 폴더 규칙이 꺼져 있습니다. 절대 경로로 된, 실제로 있는 폴더여야 합니다. "
-        . "사용자에게 이 사실을 알리고, /plugin configure korean-harness\@claude-korean-harness 로 고칠 수 있다고 안내한다.";
+        . "사용자에게 이 사실을 알리고, /plugin configure daedalus\@daedalus 로 고칠 수 있다고 안내한다.";
 }
 
 sub rules_text {

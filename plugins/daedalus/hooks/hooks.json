@@ -1,5 +1,5 @@
 {
-  "description": "korean-harness: 모든 훅 이벤트가 bin/harness 하나를 부르고, etc/modules.conf에 등록된 모듈이 일을 나누어 맡습니다.",
+  "description": "daedalus: 모든 훅 이벤트가 bin/harness 하나를 부르고, etc/modules.conf에 등록된 모듈이 일을 나누어 맡습니다.",
   "hooks": {
     "MessageDisplay": [
       { "hooks": [ { "type": "command", "command": "/usr/bin/perl \"${CLAUDE_PLUGIN_ROOT}/bin/harness\" MessageDisplay", "timeout": 5 } ] }

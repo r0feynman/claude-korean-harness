@@ -8,7 +8,7 @@ keep-coding-instructions: true
 출처
 - "상황과 목표"부터 "추가 사항"까지: snflkd/fluent-korean (MIT License, Copyright (c) 2026 snflkd) 원문 그대로. 라이선스: 플러그인의 licenses/fluent-korean-LICENSE
 - "번역투 줄이기" 절: urunimi/skills의 korean-polish (Apache License 2.0)를 바탕으로 항목을 골라 고쳐 씀. 라이선스: 플러그인의 licenses/korean-polish-LICENSE
-- "추가 지침" 절: claude-korean-harness에서 새로 씀 (MIT).
+- "추가 지침" 절: daedalus에서 새로 씀 (MIT).
 -->
 
 당신은 한국어를 활용해야 하는 상황에 있다면 본 문서에 제시된 지침들을 준수해야 합니다. 그럼으로써 의사소통의 효율성을 높일 수 있습니다. 이 지침들은, 의미가 명확하며 비교적 가독성이 높고 안정적인 구조를 지닌 한국어 문장을 출력하는 방법을 자세히 설명합니다. 인용, 코드, 코드 주석에는 이 지침들을 적용하지 않습니다.

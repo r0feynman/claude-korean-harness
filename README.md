@@ -1,8 +1,23 @@
-# claude-korean-harness — Claude Code를 한국어 사용자에게 맞추는 하네스
+# daedalus — 요구사항만 넣으면 서비스를 끝까지 만들어 주는 Claude Code 하네스
 
-Claude Code가 자연스럽고 간결한 한국어로 답하게 하고, 영어 문장이 화면에 그대로 나오지 않게 합니다. 작업 폴더 정리, 컨텍스트 관리, 요구사항 이해 확인과 인터뷰도 함께 들어 있습니다.
+**목표:** 개발을 모르는 사람도 요구사항만 넣으면, Claude Code가 완성도 있는 서비스를 끝까지 만들어 주게 하는 것입니다. 규칙은 Claude에게 부탁하는 글이 아니라 훅으로 강제합니다.
 
-플러그인은 `korean-harness` 하나입니다. 공통 틀 하나 위에 아래 모듈 6개를 얹은 구조이고, 모듈은 하나씩 끄고 켤 수 있습니다.
+**이름:** 다이달로스(Daedalus)는 그리스 신화의 장인입니다. 왕의 주문을 받아 미궁을 설계하고 지었으며, 하늘을 나는 날개까지 만들었습니다. 주문을 받아 설계부터 완성까지 해내는 하네스가 되겠다는 뜻으로 이 이름을 붙였습니다. 이전 이름은 `korean-harness`였습니다.
+
+### 지금 되는 것
+
+- 요청이 새 요구사항이면 바로 만들지 않고, 이해한 내용을 확인한 뒤 인터뷰로 모호한 부분을 없앱니다.
+- Claude Code가 자연스럽고 간결한 한국어로 답하고, 영어 문장이 화면에 그대로 나오지 않게 합니다.
+- 작업 폴더의 새 작업을 `Projects/<이름>/`으로 모으고, 컨텍스트가 압축되어도 작업 일지로 맥락을 이어 갑니다.
+
+### 앞으로 할 것
+
+- 인터뷰로 정한 요구사항을 이슈와 구현 계획으로 나누고, 여러 에이전트에게 나눠 맡겨 만들게 합니다.
+- 작업 단위마다 테스트, 커밋, PR까지 자동으로 이어지게 합니다.
+
+## 구성
+
+플러그인은 `daedalus` 하나입니다. 공통 틀 하나 위에 아래 모듈 6개를 얹은 구조이고, 모듈은 하나씩 끄고 켤 수 있습니다.
 
 | 모듈 | 하는 일 |
 |---|---|
@@ -67,7 +82,7 @@ Claude Code의 기본 자동 압축(창이 거의 찼을 때 실행)은 그대�
 4. **가정 확인:** 가정이 있으면 가정 내용을 본문에 모두 적고, "가정 확인" 질문으로 확인받아야 합니다. 질문 창에는 지점 이름만 적습니다.
 5. **종료 관문:** 분류표가 있고, 가정을 확인받았고, 모호도가 0.2 이하여야 인터뷰를 마칠 수 있습니다. 기준을 넘으면 사용자가 "모호한 채로 마치기"를 직접 골라야만 끝납니다.
 
-기준값(0.2, 6점, 해석 비교를 권하는 첫 모호도 0.5)은 `plugins/korean-harness/etc/dev-flow.conf`에서 바꿀 수 있습니다.
+기준값(0.2, 6점, 해석 비교를 권하는 첫 모호도 0.5)은 `plugins/daedalus/etc/dev-flow.conf`에서 바꿀 수 있습니다.
 
 결정 질문 모듈은 답변 끝에 "골라 주세요", "진행할까요?" 같은 문장이 있으면 `AskUserQuestion`으로 다시 묻게 합니다(한 번만). 질문 창은 글이 많으면 읽기 어려우므로, 모든 질문에서 설명은 본문에 번호를 붙여 쓰고 질문 창은 짧게 묻게 합니다.
 
@@ -76,7 +91,7 @@ Claude Code의 기본 자동 압축(창이 거의 찼을 때 실행)은 그대�
 기능을 부품 단위로 고칠 수 있도록 객체지향으로 나누었습니다. 모든 훅 이벤트가 진입점 하나를 부르고, `etc/modules.conf`에 등록된 모듈이 일을 나누어 맡습니다. 모듈마다 상태 칸이 따로 있어서 한 모듈을 고쳐도 다른 모듈의 상태는 건드리지 않습니다. 한 모듈이 오류를 내도 다른 모듈은 계속 동작하고, 오류는 `~/.claude/harness/logs/errors.log`에 남습니다.
 
 ```
-plugins/korean-harness/
+plugins/daedalus/
   bin/harness                    진입점. 모든 훅 이벤트가 이 파일 하나를 부릅니다.
   etc/modules.conf               켜 둘 모듈과 각 모듈이 받는 이벤트
   etc/dev-flow.conf              인터뷰 기준값
@@ -105,8 +120,15 @@ plugins/korean-harness/
 Claude Code에서 아래 명령을 차례로 실행합니다.
 
 ```
-/plugin marketplace add r0feynman/claude-korean-harness
-/plugin install korean-harness@claude-korean-harness
+/plugin marketplace add r0feynman/daedalus
+/plugin install daedalus@daedalus
+```
+
+이전 이름(`korean-harness@claude-korean-harness`)으로 설치했다면, 훅이 두 번 돌지 않도록 옛 플러그인과 마켓플레이스를 먼저 지우고 새로 설치합니다. 출력 스타일 설정값과 워크스페이스 폴더 설정도 새 이름으로 다시 넣어야 합니다.
+
+```
+/plugin uninstall korean-harness@claude-korean-harness
+/plugin marketplace remove claude-korean-harness
 ```
 
 ### 출력 스타일 설정
@@ -116,7 +138,7 @@ Claude Code에서 아래 명령을 차례로 실행합니다.
 ```json
 {
   "language": "korean",
-  "outputStyle": "korean-harness:korean-natural"
+  "outputStyle": "daedalus:korean-natural"
 }
 ```
 
@@ -133,13 +155,13 @@ Claude 데스크톱 앱에서는 Settings → Code에서 출력 스타일을 골
 나중에 폴더를 바꾸려면 아래 명령을 실행한 뒤 Claude Code를 다시 시작합니다.
 
 ```
-/plugin configure korean-harness@claude-korean-harness
+/plugin configure daedalus@daedalus
 ```
 
 터미널의 `claude plugin install`은 설정을 묻지 않으므로, 설치할 때 값을 함께 넘깁니다.
 
 ```bash
-claude plugin install korean-harness@claude-korean-harness --config workspace_root="$HOME/Work"
+claude plugin install daedalus@daedalus --config workspace_root="$HOME/Work"
 ```
 
 설정 창을 쓸 수 없는 환경이거나 폴더를 여러 개 쓰고 싶다면, 원하는 폴더마다 아래 명령을 한 번 실행해 표시 파일을 만들어도 됩니다. 표시 파일 방식은 그 폴더에서 연 세션에만 적용되고, 하위 폴더에서 연 세션에는 적용되지 않습니다.
@@ -186,4 +208,4 @@ mkdir -p Projects .claude && touch .claude/projects-workspace
 - 이 저장소: MIT ([LICENSE](LICENSE))
 - `korean-natural` 출력 스타일의 앞부분은 [snflkd/fluent-korean](https://github.com/snflkd/fluent-korean) (MIT) 원문을 그대로 사용했습니다.
 - 번역투 치환 표와 점검 항목은 [urunimi/skills](https://github.com/urunimi/skills)의 korean-polish (Apache License 2.0)를 바탕으로 항목을 골라 고쳐 썼습니다.
-- 두 원본의 라이선스 전문은 [plugins/korean-harness/licenses/](plugins/korean-harness/licenses/)에 있습니다.
+- 두 원본의 라이선스 전문은 [plugins/daedalus/licenses/](plugins/daedalus/licenses/)에 있습니다.
