@@ -9,6 +9,7 @@ use Exporter 'import';
 our @EXPORT_OK = qw(
     CONFIRM_HEADER CONFIRM_YES CONFIRM_NO END_HEADER END_YES END_MORE END_FORCE
     ASSUME_HEADER ASSUME_YES ASSUME_NO RECOMMEND_MARK PLAN_HEADER PLAN_YES PLAN_NO
+    AGENT_HEADER AGENT_WAIT
     parse_signal is_mutating_tool
 );
 our %EXPORT_TAGS = (all => \@EXPORT_OK);
@@ -28,6 +29,8 @@ use constant {
     PLAN_HEADER    => '계획 승인',
     PLAN_YES       => '승인',
     PLAN_NO        => '고칠 부분 있어요',
+    AGENT_HEADER   => '에이전트 추가',
+    AGENT_WAIT     => '기다리기',
 };
 
 # 상태를 바꾸지 않는 도구는 막지 않습니다. 여기 있는 도구와, 읽기 전용이 아닌 Bash만 "바꾸는 도구"입니다.
