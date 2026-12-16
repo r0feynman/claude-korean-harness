@@ -24,12 +24,14 @@ use Harness::DevFlow::Phase::Idle;
 use Harness::DevFlow::Phase::Confirm;
 use Harness::DevFlow::Phase::Interview;
 use Harness::DevFlow::Phase::Plan;
+use Harness::DevFlow::Phase::Implement;
 
 use constant PHASES => [
     'Harness::DevFlow::Phase::Idle',
     'Harness::DevFlow::Phase::Confirm',
     'Harness::DevFlow::Phase::Interview',
     'Harness::DevFlow::Phase::Plan',
+    'Harness::DevFlow::Phase::Implement',
 ];
 use constant COMMON_SIGNALS => { map { $_ => 1 } qw(task requirement deliverable cancel) };
 
@@ -49,7 +51,7 @@ sub go { my ($self, $state, $name) = @_; $state->set(phase => $name, phase_since
 
 sub start {
     my ($self, $state, $title, $kind) = @_;
-    $state->del(qw(summary answers interview plan));
+    $state->del(qw(summary answers interview plan work));
     $state->set(kind => $kind // 'requirement');
     $state->set(title => $title) if defined $title && length $title;
     $self->go($state, 'confirm');
@@ -118,7 +120,7 @@ sub common_signal {
         $self->start($state, $arg, $act);
     }
     elsif ($act eq 'cancel') {
-        $state->del(qw(title summary answers interview kind plan));
+        $state->del(qw(title summary answers interview kind plan work));
         $self->go($state, 'idle');
         $state->set(classified_prompt => $ctx->prompt_id) if defined $ctx->prompt_id;
     }
