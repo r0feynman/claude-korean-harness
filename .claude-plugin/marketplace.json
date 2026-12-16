@@ -1,17 +1,17 @@
 {
-  "name": "claude-korean-harness",
+  "name": "daedalus",
   "owner": {
     "name": "r0feynman"
   },
   "metadata": {
-    "description": "Claude Code를 한국어 사용자에게 맞추는 하네스",
-    "version": "1.1.0"
+    "description": "비개발자도 요구사항만 넣으면 서비스를 끝까지 만들어 주는 것을 목표로 하는 Claude Code 하네스",
+    "version": "2.0.0"
   },
   "plugins": [
     {
-      "name": "korean-harness",
-      "source": "./plugins/korean-harness",
-      "description": "한국어 출력, 영어 문장 가림, 프로젝트 폴더 규칙, 컨텍스트 관리, 요구사항 이해 확인과 인터뷰, 결정 질문을 담은 객체지향 하네스"
+      "name": "daedalus",
+      "source": "./plugins/daedalus",
+      "description": "요구사항 이해 확인과 인터뷰, 한국어 출력, 영어 문장 가림, 프로젝트 폴더 규칙, 컨텍스트 관리, 결정 질문을 담은 객체지향 하네스"
     }
   ]
 }
