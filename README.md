@@ -124,13 +124,29 @@ Claude 데스크톱 앱에서는 Settings → Code에서 출력 스타일을 골
 
 ### 프로젝트 폴더 규칙 켜기
 
-정리하고 싶은 작업 폴더에서 아래 명령을 한 번 실행합니다.
+플러그인을 설치하거나 켤 때 Claude Code가 **워크스페이스 폴더**를 묻습니다. 정리하고 싶은 폴더를 고르면 됩니다. 비워 두면 이 규칙은 꺼진 채로 있고, 다른 기능은 그대로 동작합니다.
+
+- 고른 폴더와 그 하위 폴더에서 연 세션은 파일을 `Projects/<프로젝트-이름>/` 안에만 만들 수 있습니다. `Projects/todo-app`에서 바로 연 세션도 같은 규칙을 따릅니다.
+- `Projects/` 폴더는 Claude가 첫 프로젝트를 만들 때 함께 생깁니다.
+- 고른 폴더 바깥에서 연 세션에는 아무 영향이 없습니다.
+
+나중에 폴더를 바꾸려면 아래 명령을 실행한 뒤 Claude Code를 다시 시작합니다.
+
+```
+/plugin configure korean-harness@claude-korean-harness
+```
+
+터미널의 `claude plugin install`은 설정을 묻지 않으므로, 설치할 때 값을 함께 넘깁니다.
+
+```bash
+claude plugin install korean-harness@claude-korean-harness --config workspace_root="$HOME/Work"
+```
+
+설정 창을 쓸 수 없는 환경이거나 폴더를 여러 개 쓰고 싶다면, 원하는 폴더마다 아래 명령을 한 번 실행해 표시 파일을 만들어도 됩니다. 표시 파일 방식은 그 폴더에서 연 세션에만 적용되고, 하위 폴더에서 연 세션에는 적용되지 않습니다.
 
 ```bash
 mkdir -p Projects .claude && touch .claude/projects-workspace
 ```
-
-`.claude/projects-workspace` 파일이 없는 폴더에서는 아무 일도 하지 않습니다.
 
 ## 끄기
 
@@ -142,7 +158,8 @@ mkdir -p Projects .claude && touch .claude/projects-workspace
 | `CLAUDE_KOREAN_HOOK_OFF=1` | 영어 문장 가림과 한국어 재작성 |
 | `CLAUDE_CONCISE_HOOK_OFF=1` | 짧게 답하라는 지침 |
 | `CLAUDE_CONTEXT_HOOK_OFF=1` | 컨텍스트 관리 |
-| `.claude/projects-workspace` 파일 삭제 | 그 폴더의 프로젝트 폴더 규칙 |
+| 플러그인 설정에서 워크스페이스 폴더 비우기 | 설정으로 켠 프로젝트 폴더 규칙 |
+| `.claude/projects-workspace` 파일 삭제 | 표시 파일로 켠 그 폴더의 프로젝트 폴더 규칙 |
 
 컨텍스트 관리는 아래 환경 변수로 조정할 수 있습니다.
 

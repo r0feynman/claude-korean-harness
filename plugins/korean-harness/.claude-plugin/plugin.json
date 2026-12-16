@@ -1,6 +1,6 @@
 {
   "name": "korean-harness",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Claude Code를 한국어 사용자에게 맞추는 객체지향 하네스입니다. 자연스럽고 간결한 한국어 출력, 영어 문장 가림, 프로젝트 폴더 규칙, 컨텍스트 관리, 요구사항 이해 확인과 모호성 인터뷰, 결정 질문 모듈을 하나의 공통 틀 위에 담고 있습니다.",
   "author": {
     "name": "r0feynman",
@@ -8,5 +8,12 @@
   },
   "repository": "https://github.com/r0feynman/claude-korean-harness",
   "license": "MIT",
-  "keywords": ["korean", "한국어", "output-style", "translationese", "hooks", "workflow", "requirements"]
+  "keywords": ["korean", "한국어", "output-style", "translationese", "hooks", "workflow", "requirements"],
+  "userConfig": {
+    "workspace_root": {
+      "type": "directory",
+      "title": "워크스페이스 폴더 (선택)",
+      "description": "이 폴더와 그 하위 폴더에서 연 세션은 파일을 Projects/<프로젝트-이름>/ 안에만 만들 수 있습니다. 비워 두면 이 규칙을 쓰지 않습니다."
+    }
+  }
 }

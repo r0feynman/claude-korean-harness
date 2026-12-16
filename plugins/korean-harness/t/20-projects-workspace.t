@@ -20,7 +20,7 @@ use Harness::ProjectsWorkspace::ProjectList;
 # 새 ProjectsWorkspace 모듈에 같은 입력을 넣고 표준 출력, 오류 출력, 종료 코드가 같은지 비교합니다.
 
 binmode Test::More->builder->$_, ':encoding(UTF-8)' for qw(output failure_output todo_output);
-delete @ENV{qw(CLAUDE_HARNESS_OFF CLAUDE_HARNESS_DISABLE CLAUDE_PROJECT_DIR LC_ALL LC_COLLATE LC_CTYPE LANG)};
+delete @ENV{qw(CLAUDE_HARNESS_OFF CLAUDE_HARNESS_DISABLE CLAUDE_PROJECT_DIR CLAUDE_PLUGIN_OPTION_WORKSPACE_ROOT LC_ALL LC_COLLATE LC_CTYPE LANG)};
 
 my $GUARD   = "$FindBin::RealBin/legacy/project-guard.pl";
 my $CONTEXT = "$FindBin::RealBin/legacy/project-context.sh";
