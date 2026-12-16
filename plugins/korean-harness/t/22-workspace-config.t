@@ -80,6 +80,9 @@ sub bash_in {
     is write_to("$ws/memo.md", $sub)->{code}, 2, '워크스페이스 최상위 쓰기는 막음';
     is bash_in('echo hi > ../../memo.md', $sub)->{code}, 2, '상대 경로로 워크스페이스 최상위에 쓰면 막음';
     is bash_in('echo hi > notes.md', $sub)->{code}, 0, '상대 경로로 연 프로젝트 안에 쓰면 허용';
+    # $CLAUDE_PROJECT_DIR는 워크스페이스가 아니라 세션을 연 폴더입니다.
+    is bash_in('echo hi > "$CLAUDE_PROJECT_DIR/notes.md"', $sub)->{code}, 0, '$CLAUDE_PROJECT_DIR 아래 쓰기는 연 프로젝트 안이라 허용';
+    is bash_in('echo hi > $CLAUDE_PROJECT_DIR/../../memo.md', $sub)->{code}, 2, '$CLAUDE_PROJECT_DIR에서 워크스페이스 최상위로 올라가 쓰면 막음';
 
     # CLAUDE_PROJECT_DIR가 없으면 입력의 cwd로 판단합니다.
     delete local $ENV{CLAUDE_PROJECT_DIR};
@@ -128,6 +131,20 @@ sub bash_in {
         local $ENV{CLAUDE_PLUGIN_OPTION_WORKSPACE_ROOT} = $ws;
         local $ENV{CLAUDE_PROJECT_DIR} = "$links/ws-link/Projects/todo-app";
         is write_to("$ws/memo.md", "$links/ws-link/Projects/todo-app")->{code}, 2, '작업 폴더가 링크여도 실제 폴더로 비교';
+        is write_to("$links/ws-link/memo.md", "$links/ws-link/Projects/todo-app")->{code}, 2,
+            '작업 폴더가 링크이면 링크 경로로 쓰는 것도 막음';
+        is bash_in('echo hi > ../../memo.md', "$links/ws-link/Projects/todo-app")->{code}, 2,
+            '링크 경로 cwd에서 상대 경로로 최상위에 쓰면 막음';
+    }
+    {
+        # 설정값이 링크이면, 링크 경로로 쓰는 파일도 같은 워크스페이스로 봅니다.
+        local $ENV{CLAUDE_PLUGIN_OPTION_WORKSPACE_ROOT} = "$links/ws-link";
+        local $ENV{CLAUDE_PROJECT_DIR} = "$links/ws-link";
+        is write_to("$links/ws-link/memo.md", "$links/ws-link")->{code}, 2, '설정값이 링크이면 링크 경로 쓰기도 막음';
+        is write_to("$links/ws-link/Projects/todo-app/a.txt", "$links/ws-link")->{code}, 0, '링크 경로라도 프로젝트 안 쓰기는 허용';
+        local $ENV{CLAUDE_PROJECT_DIR} = $ws;
+        is write_to("$links/ws-link/memo.md", $ws)->{code}, 2, '세션은 실제 경로, 파일은 링크 경로여도 막음';
+        is bash_in("cd $links/ws-link && npm init -y", $ws)->{code}, 2, '링크 경로로 cd한 뒤 최상위에서 npm init 하면 막음';
     }
 
     local $ENV{CLAUDE_PLUGIN_OPTION_WORKSPACE_ROOT} = "$ws/missing-dir";
@@ -136,6 +153,18 @@ sub bash_in {
     is write_to("$ws/memo.md", $ws)->{code}, 0, '상대 경로 설정값은 받지 않음';
     local $ENV{CLAUDE_PLUGIN_OPTION_WORKSPACE_ROOT} = '/';
     is write_to("$ws/memo.md", $ws)->{code}, 0, '최상위 폴더 / 는 받지 않음';
+}
+
+# ---- 쓸 수 없는 설정값은 알림 ----
+{
+    local $ENV{CLAUDE_PROJECT_DIR} = $ws;
+    for my $bad ('relative/path', "$ws/missing-dir", '/') {
+        local $ENV{CLAUDE_PLUGIN_OPTION_WORKSPACE_ROOT} = $bad;
+        like prompt()->{out}, qr/쓸 수 없어 프로젝트 폴더 규칙이 꺼져/, "쓸 수 없는 설정값을 알림: $bad";
+    }
+    local $ENV{CLAUDE_PLUGIN_OPTION_WORKSPACE_ROOT} = $ws;
+    local $ENV{CLAUDE_PROJECT_DIR} = $outside;
+    is prompt()->{out}, '', '설정값이 맞으면 바깥 세션에는 아무것도 넣지 않음';
 }
 
 # ---- 표시 파일과 함께 쓸 때 ----

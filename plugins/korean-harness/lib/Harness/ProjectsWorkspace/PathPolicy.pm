@@ -12,9 +12,29 @@ our $KEBAB = qr/^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 our %ROOT_ALLOW = map { $_ => 1 } qw(.claude CLAUDE.md CLAUDE.local.md .mcp.json .gitignore Projects);
 
 # root: 작업 폴더 (abs_path로 정리한 값)
+# project_dir: $CLAUDE_PROJECT_DIR로 바꿀 경로입니다. 없으면 root입니다.
+#              워크스페이스의 하위 폴더에서 연 세션은 root와 세션 폴더가 다르므로 따로 넘깁니다.
+# aliases: 심볼릭 링크를 거쳐 root를 가리키는 다른 표기입니다. 이 표기로 시작하는 경로는 root로 바꿔 판정합니다.
 sub new {
     my ($class, %a) = @_;
-    return bless { root => $a{root}, proj => "$a{root}/Projects", vars => {}, violations => [] }, $class;
+    my $root = $a{root};
+    my @aliases = grep { defined && length && $_ ne $root && $_ ne '/' } @{ $a{aliases} // [] };
+    return bless {
+        root => $root, proj => "$root/Projects", vars => {}, violations => [],
+        project_dir => $a{project_dir} // $root,
+        aliases => [ sort { length $b <=> length $a } @aliases ],
+    }, $class;
+}
+
+# 링크 표기로 적은 경로를 root 표기로 바꿉니다.
+sub canon {
+    my ($self, $p) = @_;
+    return $p unless defined $p;
+    for my $a (@{ $self->{aliases} }) {
+        return $self->{root} if $p eq $a;
+        return $self->{root} . substr($p, length $a) if index($p, "$a/") == 0;
+    }
+    return $p;
 }
 
 sub root       { $_[0]{root} }
@@ -35,7 +55,7 @@ sub norm {
     return undef if !defined $base && $p !~ m{^[/~\$]};
     $p =~ s/^~(?=\/|$)/$ENV{HOME}/;
     $p =~ s/\$\{?HOME\}?/$ENV{HOME}/g;
-    $p =~ s/\$\{?CLAUDE_PROJECT_DIR\}?/$ROOT/g;
+    $p =~ s/\$\{?CLAUDE_PROJECT_DIR\}?/$self->{project_dir}/g;
     $p =~ s/\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?/exists $VARS->{$1} ? $VARS->{$1} : "\$$1"/ge;
     return undef if $p =~ /[\$`*?]/;          # 해석 불가한 변수/글롭은 판단 보류
     return undef if $p !~ m{^/} && !defined $base;
@@ -46,7 +66,7 @@ sub norm {
         if ($c eq '..') { pop @out; next }
         push @out, $c;
     }
-    return '/' . join('/', @out);
+    return $self->canon('/' . join('/', @out));
 }
 
 sub inside_root {
@@ -83,6 +103,7 @@ sub check_cwd {
     my ($self, $dir, $why, $scaffold) = @_;
     my $PROJ = $self->{proj};
     return unless defined $dir;
+    $dir = $self->canon($dir);
     return unless $self->inside_root($dir);
     return if $scaffold && $dir eq $PROJ;   # Projects/ 에서 create-* 로 새 프로젝트 폴더 생성은 허용
     if (index($dir, "$PROJ/") == 0) {
