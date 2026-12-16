@@ -109,15 +109,20 @@ sub _perl_read_only {
     my ($w, $raw) = @_;
     my @args = @$w[1 .. $#$w];
     return 1 if @args == 1 && $args[0] eq '-v';
-    my $has_code = 0;
-    ARG: for my $a (@args) {
+    my ($has_code, $skip) = (0, 0);
+    # perl은 -e 코드 뒤에 오는 스위치도 읽습니다(perl -pe '…' -i f). 그래서 첫 일반 인자까지 모두 살핍니다.
+    for my $a (@args) {
+        if ($skip) { $skip = 0; next }      # 바로 앞 -e의 코드 인자입니다.
         last if $a eq '--';
-        return 0 unless $a =~ /^-(.+)/;    # -e보다 앞에 스크립트 파일이 오면 판단하지 않습니다.
+        unless ($a =~ /^-(.+)/) {
+            last if $has_code;              # -e 뒤의 일반 인자는 입력 파일입니다.
+            return 0;                       # -e보다 앞에 스크립트 파일이 오면 판단하지 않습니다.
+        }
         my @c = split //, $1;
         while (@c) {
             my $c = shift @c;
             return 0 if $c eq 'i';
-            if ($c eq 'e' || $c eq 'E') { $has_code = 1; last ARG }
+            if ($c eq 'e' || $c eq 'E') { $has_code = 1; $skip = !@c; last }    # -e'코드'처럼 붙어 있으면 건너뛸 인자가 없습니다.
             last if $c =~ /[IMmxdDCF]/;    # 뒤의 글자는 이 스위치의 값입니다 (예: -Ilib).
             next unless $c =~ /[0l]/;      # -l과 -0 뒤에는 8진수 값이 붙을 수 있습니다 (예: -l012, -0777).
             last if $c eq '0' && @c && $c[0] eq 'x';    # -0x1F처럼 16진수 값이면 나머지가 모두 값입니다.
@@ -127,10 +132,11 @@ sub _perl_read_only {
     return 0 unless $has_code;
     return 0 if $raw =~ /`/;
     return 0 if $raw =~ /\b(?:sysopen|unlink|rename|mkdir|rmdir|symlink|link|chmod|chown|utime|truncate
-        |system|exec|qx|fork|syscall|dbmopen|copy|move|make_path|mkpath|remove_tree|rmtree|write_file|spew\w*|tempfile|getstore|mirror)\b/x;
+        |system|exec|qx|readpipe|open2|open3|fork|kill|syscall|dbmopen|copy|move|make_path|mkpath|remove_tree|rmtree
+        |write_file|spew\w*|tempfile|getstore|mirror)\b/x;
     return 0 if $raw =~ /\$\^I/;    # $^I에 값을 넣으면 코드 안에서 -i처럼 그 자리 고침이 켜집니다.
-    # open은 읽기에도 쓰므로, 쓰기(>, >>, +<)나 명령 연결(|) 모드일 때만 막습니다.
-    return 0 if $raw =~ /\bopen\b/ && $raw =~ /['"]\s*\+?\s*[>|]|\|\s*['"]|['"]\+</;
+    # open은 읽기에도 쓰므로, 쓰기(>, >>, +<)나 명령 연결(|) 모드일 때만 막습니다. q(>), qq{>}처럼 적은 모드도 봅니다.
+    return 0 if $raw =~ /\bopen\b/ && $raw =~ /['"]\s*\+?\s*[>|]|\|\s*['"]|['"]\+<|\bqq?\s*[^\w\s]\s*\+?\s*[>|]/;
     return 1;
 }
 
@@ -145,12 +151,16 @@ sub _python_read_only {
     }
     return 0 unless $has_code;
     return 0 if $raw =~ /`/;
-    return 0 if $raw =~ /\b(?:os\.(?:remove|unlink|rename|replace|renames|mkdir|makedirs|rmdir|removedirs|system|popen
-        |chmod|chown|symlink|link|truncate|utime|exec\w*|spawn\w*|write)|shutil|subprocess|exec|eval|compile|__import__
-        |write\w*|unlink|mkdir|touch|rename|rmdir|symlink_to|hardlink_to|chmod|sqlite3|tempfile|urlretrieve|save\w*
-        |to_(?:csv|json|excel|parquet|pickle|sql|feather|html|latex|markdown|hdf|stata|orc))\b/x;
+    # 화면 출력인 sys.stdout.write와 sys.stderr.write는 쓰기 검사에서 뺍니다.
+    (my $code = $raw) =~ s/\bsys\.std(?:out|err)\.write\b//g;
+    return 0 if $code =~ /\b(?:os\.(?:remove|unlink|rename|replace|renames|mkdir|makedirs|rmdir|removedirs|system|popen
+        |chmod|chown|symlink|link|truncate|utime|exec\w*|spawn\w*|posix_spawn\w*|write)|shutil|subprocess|pty|exec|eval
+        |__import__|write\w*|unlink|mkdir|touch|rename|rmdir|symlink_to|hardlink_to|chmod|sqlite3|tempfile|urlretrieve
+        |extract\w*|save\w*|to_(?:csv|json|excel|parquet|pickle|sql|feather|html|latex|markdown|hdf|stata|orc))\b/x;
+    # pathlib의 Path.replace는 파일 이름을 바꿉니다. 문자열 replace와 구분하려고 Path가 있을 때만 막습니다.
+    return 0 if $code =~ /\bPath\b/ && $code =~ /\.replace\s*\(/;
     # open은 읽기에도 쓰므로, 모드 문자열에 w, a, x, +가 있을 때만 막습니다.
-    return 0 if $raw =~ /\bopen\s*\(/ && $raw =~ /['"][rbtU]*[wax+][rbtU+]*['"]/;
+    return 0 if $code =~ /\bopen\s*\(/ && $code =~ /['"][rbtU]*[wax+][rbtU+]*['"]/;
     return 1;
 }
 

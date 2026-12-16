@@ -28,6 +28,8 @@ my @read = (
     q{perl -e 'open my $f, "<", "a" or die; print <$f>'}, q{perl -E 'say for 1..3' | head -2},
     q{python3 -c 'import json,sys; print(json.load(open("a.json"))["k"])'}, q{python -c "print(1+1)"},
     q{python3 -c 'print("a,b".replace(",", " "))'}, q{python3 -Ic 'import sys; print(sys.version)'},
+    q{python3 -c 'import re; print(re.findall("x", "xx"))'}, q{python3 -c 'import sys; sys.stdout.write("x")'},
+    q{perl -ne 'print' a.txt b.txt}, q{perl -e 'print 1' -- -i}, q{perl -e'print 1'},
 );
 my @write = (
     'echo hi > a.txt', 'mkdir x', 'rm -rf x', 'git commit -m x', 'git push', 'git switch -c feat',
@@ -53,6 +55,13 @@ my @write = (
     q{perl -ne 'BEGIN{$^I=""} s/a/b/; print' f}, q{perl -MFile::Temp=tempfile -e 'tempfile()'},
     q{python3 -c 'import pandas as pd; pd.DataFrame().to_csv("a.csv")'}, q{python3 -c 'import sqlite3; sqlite3.connect("a.db")'},
     q{python3 -c 'import numpy as np; np.save("a", [1])'},
+    # 리뷰에서 찾은 놓침: -e 뒤의 -i, readpipe, open3, q() 모드, extractall, posix_spawn, Path.replace
+    q{perl -pe 's/a/b/' -i f}, q{perl -pe 's/a/b/' -i.bak f}, q{perl -e'1' -i f}, q{perl -e 'readpipe("rm x")'},
+    q{perl -MIPC::Open3 -e 'open3(my $i, my $o, undef, "rm", "x")'}, q{perl -e 'open my $f, q(>), "a"'},
+    q{perl -e 'open my $f, qq{>>}, "a"'}, q{perl -e 'kill 9, 123'},
+    q{python3 -c 'import zipfile; zipfile.ZipFile("a.zip").extractall()'},
+    q{python3 -c 'import os; os.posix_spawn("/bin/rm", ["rm","x"], {})'},
+    q{python3 -c 'from pathlib import Path; Path("a").replace("b")'},
 );
 ok $b->is_read_only($_), "읽기 전용: $_" for @read;
 ok !$b->is_read_only($_), "바꾸는 명령: $_" for @write;
