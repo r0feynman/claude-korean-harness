@@ -102,4 +102,53 @@ binmode Test::More->builder->$_, ':encoding(UTF-8)' for qw(output failure_output
     is run_hook($home, 'UserPromptSubmit', {}, $root)->{out}, '', 'CLAUDE_HARNESS_OFF로 전체 끄기';
 }
 
+# ---- Context: 에이전트 정보, 파일 경로, Bash 출력 ----
+{
+    my $c = Harness::Context->new(event => 'SubagentStart', input => { agent_id => 'ag-1', agent_type => 'general-purpose' });
+    is $c->agent_id, 'ag-1', 'agent_id';
+    is $c->agent_type, 'general-purpose', 'agent_type';
+    my $m = Harness::Context->new(event => 'SubagentStart', input => {});
+    is $m->agent_id, undef, 'agent_id가 없으면 undef';
+    is $m->agent_type, '', 'agent_type이 없으면 빈 문자열';
+}
+{
+    my $ctx = sub { Harness::Context->new(event => 'PreToolUse', input => { tool_name => $_[0], tool_input => $_[1] }) };
+    is $ctx->('Write',     { file_path => '/a/w.pm' })->tool_file_path, '/a/w.pm', 'Write의 file_path';
+    is $ctx->('Edit',      { file_path => '/a/e.pm' })->tool_file_path, '/a/e.pm', 'Edit의 file_path';
+    is $ctx->('MultiEdit', { file_path => '/a/m.pm' })->tool_file_path, '/a/m.pm', 'MultiEdit의 file_path';
+    is $ctx->('NotebookEdit', { notebook_path => '/a/n.ipynb', file_path => '/x' })->tool_file_path, '/a/n.ipynb', 'NotebookEdit의 notebook_path';
+    is $ctx->('Bash', { command => 'ls', file_path => '/x' })->tool_file_path, undef, '그 밖의 도구는 undef';
+    is $ctx->('Write', undef)->tool_file_path, undef, 'tool_input이 없으면 undef';
+}
+{
+    my $ctx = sub { Harness::Context->new(event => 'PostToolUse', input => { tool_name => $_[0], tool_response => $_[1] }) };
+    is $ctx->('Bash', { stdout => 'ok 1', stderr => 'warn' })->bash_stdout, "ok 1\nwarn", 'Bash 해시 응답은 stdout과 stderr를 이음';
+    is $ctx->('Bash', { stdout => 'ok 1' })->bash_stdout, "ok 1\n", 'stderr가 없으면 빈 문자열로 이음';
+    is $ctx->('Bash', { stderr => 'boom' })->bash_stdout, "\nboom", 'stdout이 없으면 빈 문자열로 이음';
+    is $ctx->('Bash', "plain text")->bash_stdout, 'plain text', 'Bash 문자열 응답은 그대로';
+    is $ctx->('Bash', [1, 2])->bash_stdout, '', 'Bash 그 밖의 응답은 빈 문자열';
+    is $ctx->('Bash', undef)->bash_stdout, '', 'Bash 응답이 없으면 빈 문자열';
+    is $ctx->('Write', { stdout => 'x' })->bash_stdout, '', 'Bash가 아니면 빈 문자열';
+}
+
+# ---- Result: SubagentStart 출력 ----
+use JSON::PP ();
+{
+    open my $o, '>', \my $buf;
+    my $code = Harness::Result->new->add_context('하위 안내')->emit('SubagentStart', $o, \*STDERR);
+    close $o;
+    is $code, 0, 'SubagentStart는 종료 코드 0';
+    like $buf, qr/\A[^\n]*\n\z/, 'SubagentStart 출력은 한 줄';
+    my $j = JSON::PP->new->utf8->decode($buf);
+    is_deeply $j, { hookSpecificOutput => { hookEventName => 'SubagentStart', additionalContext => '하위 안내' } },
+        'SubagentStart 안내는 hookSpecificOutput.additionalContext JSON';
+}
+{
+    open my $o, '>', \my $buf;
+    my $code = Harness::Result->new->emit('SubagentStart', $o, \*STDERR);
+    close $o;
+    is $code, 0, '안내가 없어도 종료 코드 0';
+    is $buf // '', '', '안내가 없으면 출력 없음';
+}
+
 done_testing;

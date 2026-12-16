@@ -8,6 +8,12 @@ package Harness::Module::DevFlow;
 #   deliverable: 결과물(조사 보고서, 문서, 아티팩트 등)을 만드는 요청. 이해 확인만 거치고 인터뷰는 하지 않습니다.
 #   공통 신호(task, requirement, deliverable, cancel)는 PreToolUse에서 바로 처리합니다.
 #   단계 전용 신호(예: 인터뷰의 table, point)는 PostToolUse에서 단계 객체가 처리하고 결과를 Claude에게 알려 줍니다.
+#   하위 에이전트(서브에이전트)는 공통 신호를 보낼 수 없습니다(막음). 흐름은 메인 세션만 바꿉니다.
+#
+# 단계 객체로 넘기는 일:
+#   PreToolUse   메인 세션은 before_tool, 하위 에이전트는 before_subagent_tool
+#   PostToolUse  AskUserQuestion은 after_question, 신호가 아닌 Bash는 after_bash, 단계 전용 신호는 signal
+#   SubagentStart, SubagentStop  on_subagent_start, on_subagent_stop
 use strict;
 use warnings;
 use utf8;
@@ -31,7 +37,7 @@ sub init {
     $self->{phases} = { map { my $p = $_->new(config => $cfg); ($p->name => $p) } @{ +PHASES } };
 }
 
-sub events { qw(UserPromptSubmit PreToolUse PostToolUse) }
+sub events { qw(UserPromptSubmit PreToolUse PostToolUse SubagentStart SubagentStop) }
 
 sub phase { $_[0]{phases}{ $_[1] } // $_[0]{phases}{idle} }
 sub current { my ($self, $state) = @_; $self->phase($state->get('phase') // 'idle') }
@@ -69,20 +75,24 @@ sub on_user_prompt_submit {
 sub on_pre_tool_use {
     my ($self, $ctx, $state) = @_;
     if (my ($act, $arg) = parse_signal($ctx->bash_command)) {
-        return $self->common_signal($ctx, $state, $act, $arg) if COMMON_SIGNALS->{$act};
+        if (COMMON_SIGNALS->{$act}) {
+            return $self->result->block("[dev-flow] 서브에이전트는 흐름을 바꾸는 신호(`$act`)를 쓸 수 없습니다. "
+                . "task, requirement, deliverable, cancel은 메인 세션만 보냅니다.") if $ctx->is_subagent;
+            return $self->common_signal($ctx, $state, $act, $arg);
+        }
         return undef if $self->current($state)->handles_signal($act);    # PostToolUse에서 처리
         return $self->result->block("[dev-flow] `$act` 신호는 지금 단계(" . $self->current($state)->name
             . ")에서 쓸 수 없습니다. 공통 신호: task, requirement <제목>, deliverable <제목>, cancel. 인터뷰 단계 신호: table, point.");
     }
-    return undef if $ctx->is_subagent;    # 하위 에이전트는 메인 세션이 이미 단계를 통과한 뒤에만 생깁니다.
-    return $self->current($state)->before_tool($ctx, $state, $self);
+    my $phase = $self->current($state);
+    return $ctx->is_subagent ? $phase->before_subagent_tool($ctx, $state, $self) : $phase->before_tool($ctx, $state, $self);
 }
 
 sub on_post_tool_use {
     my ($self, $ctx, $state) = @_;
     if ($ctx->tool_name eq 'Bash') {
         my ($act, $arg) = parse_signal($ctx->bash_command);
-        return undef unless defined $act;
+        return $self->current($state)->after_bash($ctx, $state, $self) unless defined $act;
         if ($act eq 'requirement' || $act eq 'deliverable') {    # 흐름을 막 시작했으면 이해 확인 단계 안내를 바로 줍니다.
             my $text = $self->current($state)->guidance($ctx, $state);
             return $text ? $self->result->add_context($text) : undef;
@@ -93,6 +103,9 @@ sub on_post_tool_use {
     return undef unless $ctx->tool_name eq 'AskUserQuestion';
     return $self->current($state)->after_question($ctx, $state, $self);
 }
+
+sub on_subagent_start { my ($self, $ctx, $state) = @_; $self->current($state)->on_subagent_start($ctx, $state, $self) }
+sub on_subagent_stop  { my ($self, $ctx, $state) = @_; $self->current($state)->on_subagent_stop($ctx, $state, $self) }
 
 sub common_signal {
     my ($self, $ctx, $state, $act, $arg) = @_;

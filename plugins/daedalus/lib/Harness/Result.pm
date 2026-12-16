@@ -52,6 +52,11 @@ sub emit {
         print {$out} $json->encode(\%o), "\n" if %o;
         return 0;
     }
+    if ($event eq 'SubagentStart') {
+        print {$out} $json->encode({ hookSpecificOutput => { hookEventName => 'SubagentStart', additionalContext => $ctx } }), "\n"
+            if length $ctx;
+        return 0;
+    }
     if ($event eq 'Stop' || $event eq 'SubagentStop') {
         return 0 unless length $why;
         my %o = (decision => 'block', reason => $why);

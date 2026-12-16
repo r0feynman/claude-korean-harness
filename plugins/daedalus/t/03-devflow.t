@@ -13,7 +13,7 @@ local $ENV{CLAUDE_HARNESS_DISABLE} = 'AskDecision';    # 이 파일은 DevFlow�
 my $home = new_home();
 my $write = { tool_name => 'Write', tool_input => { file_path => '/tmp/x' }, prompt_id => 'p1' };
 my $bash_ro = { tool_name => 'Bash', tool_input => { command => 'git status' }, prompt_id => 'p1' };
-sub phase { my $f = "$home/.claude/harness/state/test-session.json"; return 'idle' unless -e $f;
+sub phase { my $f = (shift // $home) . "/.claude/harness/state/test-session.json"; return 'idle' unless -e $f;
     open my $fh, '<:raw', $f; local $/; (JSON::PP->new->utf8->decode(<$fh>)->{DevFlow}{phase}) // 'idle' }
 
 # ---- 대기 단계: 분류 전에는 첫 수정을 막음 ----
@@ -107,5 +107,86 @@ is run_hook($home, 'PreToolUse', { %$write, prompt_id => 'p7' })->{code}, 0, '�
 run_hook($home, 'PreToolUse', { tool_name => 'Bash', tool_input => { command => ': dev-flow requirement 다음 기능' }, prompt_id => 'p8' });
 run_hook($home, 'PostToolUse', { %{ answered_input({ $q => '맞아요' }, @confirm) }, prompt_id => 'p8' });
 is phase(), 'interview', '결과물 요청 뒤 새 요구사항은 다시 인터뷰로 감 (종류가 남지 않음)';
+
+# ---- 하위 에이전트와 SubagentStart/SubagentStop 배선 ----
+{
+    my $h = new_home();
+    my $errlog = "$h/.claude/harness/logs/errors.log";
+    my $sub = sub { my ($cmd) = @_; { tool_name => 'Bash', tool_input => { command => $cmd }, prompt_id => 's1', agent_id => 'a1' } };
+    for my $sig ('task', 'requirement 하위 기능', 'deliverable 보고서', 'cancel') {
+        my $r = run_hook($h, 'PreToolUse', $sub->(": dev-flow $sig"));
+        is $r->{code}, 2, "하위 에이전트의 공통 신호는 막음: $sig";
+        like $r->{err}, qr/서브에이전트는 흐름을 바꾸는 신호/, "막는 이유를 알려 줌: $sig";
+    }
+    is phase($h), 'idle', '하위 에이전트의 신호로는 단계가 바뀌지 않음';
+    is run_hook($h, 'PreToolUse', { %$write, prompt_id => 's1', agent_id => 'a1' })->{code}, 0, 'idle 단계: 하위 에이전트의 Write는 통과';
+    run_hook($h, 'PreToolUse', { tool_name => 'Bash', tool_input => { command => ': dev-flow requirement 하위' }, prompt_id => 's2' });
+    is phase($h), 'confirm', '메인 세션 신호로 confirm 단계';
+    is run_hook($h, 'PreToolUse', { %$write, prompt_id => 's2', agent_id => 'a1' })->{code}, 0, 'confirm 단계: 하위 에이전트의 Write는 통과';
+    is run_hook($h, 'PreToolUse', { %$write, prompt_id => 's2' })->{code}, 2, 'confirm 단계: 메인 세션의 Write는 여전히 막음';
+    is run_hook($h, 'SubagentStart', { agent_id => 'a1', agent_type => 'general-purpose' })->{code}, 0, 'SubagentStart는 오류 없이 처리';
+    is run_hook($h, 'SubagentStop', { agent_id => 'a1', agent_type => 'general-purpose' })->{code}, 0, 'SubagentStop은 오류 없이 처리';
+    my $r = run_hook($h, 'PostToolUse', { tool_name => 'Bash', tool_input => { command => 'prove -l t' }, tool_response => { stdout => 'ok', stderr => '' } });
+    is $r->{code}, 0, '신호가 아닌 Bash의 PostToolUse는 오류 없이 처리';
+    ok !-e $errlog, '오류 기록이 없음' or diag do { open my $fh, '<', $errlog; local $/; <$fh> };
+
+    # 등록: modules.conf와 events
+    require Harness::Registry;
+    for my $ev (qw(SubagentStart SubagentStop)) {
+        my @mods = map { $_->name } Harness::Registry->new(root => $TestKit::ROOT)->modules_for($ev);
+        ok((grep { $_ eq 'DevFlow' } @mods), "DevFlow가 $ev 이벤트를 받음");
+    }
+
+    # hooks.json: 올바른 JSON이고 두 이벤트가 있음
+    my $hj = do { open my $fh, '<:raw', "$TestKit::ROOT/hooks/hooks.json" or die $!; local $/; <$fh> };
+    my $hooks = eval { JSON::PP->new->utf8->decode($hj) };
+    ok $hooks, 'hooks.json은 올바른 JSON';
+    for my $ev (qw(SubagentStart SubagentStop)) {
+        my $cmd = $hooks->{hooks}{$ev}[0]{hooks}[0];
+        like $cmd->{command}, qr/bin\/harness" \Q$ev\E$/, "hooks.json에 $ev 명령";
+        is $cmd->{timeout}, 5, "$ev timeout 5";
+    }
+
+    # 단계 객체로 넘기는지: 기록용 단계로 바꿔 끼워 확인
+    require Harness::Module::DevFlow;
+    require Harness::Context;
+    {
+        package RecPhase;
+        our @ISA = ('Harness::DevFlow::Phase::Idle');
+        our @calls;
+        for my $m (qw(before_subagent_tool after_bash on_subagent_start on_subagent_stop)) {
+            no strict 'refs';
+            *{"RecPhase::$m"} = sub { push @calls, $m; Harness::Result->new->add_context("rec:$m") };
+        }
+    }
+    my $flow = Harness::Module::DevFlow->new(root => $TestKit::ROOT);
+    $flow->{phases}{idle} = bless { %{ $flow->{phases}{idle} } }, 'RecPhase';
+    my %data;
+    my $state = bless \%data, 'FakeState';
+    { package FakeState; sub get { $_[0]{ $_[1] } } sub set { my ($s, %kv) = @_; @$s{ keys %kv } = values %kv; $s }
+      sub del { my ($s, @k) = @_; delete @$s{@k}; $s } sub all { +{ %{ $_[0] } } } }
+    my $ctx = sub { Harness::Context->new(event => $_[0], input => $_[1]) };
+    my %cases = (
+        before_subagent_tool => [ 'PreToolUse', { %$write, agent_id => 'a1' } ],
+        after_bash           => [ 'PostToolUse', { tool_name => 'Bash', tool_input => { command => 'make test' } } ],
+        on_subagent_start    => [ 'SubagentStart', { agent_id => 'a1' } ],
+        on_subagent_stop     => [ 'SubagentStop', { agent_id => 'a1' } ],
+    );
+    for my $m (sort keys %cases) {
+        @RecPhase::calls = ();
+        my $res = $flow->handle($ctx->(@{ $cases{$m} }), $state);
+        is_deeply \@RecPhase::calls, [$m], "$cases{$m}[0]은 단계의 $m 으로 넘김";
+        is_deeply [ $res ? $res->contexts : () ], ["rec:$m"], "$m 결과를 그대로 돌려줌";
+    }
+    @RecPhase::calls = ();
+    $flow->handle($ctx->('PostToolUse', { tool_name => 'Bash', tool_input => { command => ': dev-flow task' } }), $state);
+    is_deeply \@RecPhase::calls, [], '신호 Bash는 after_bash로 넘기지 않음';
+
+    # Phase 기본 메서드는 undef
+    for my $m (qw(before_subagent_tool after_bash on_subagent_start on_subagent_stop)) {
+        ok(Harness::DevFlow::Phase->can($m), "Phase 기본 메서드 $m 있음");
+        is scalar(Harness::DevFlow::Phase::Idle->new->$m(undef, undef, undef)), undef, "Phase 기본 $m 은 undef" if Harness::DevFlow::Phase->can($m);
+    }
+}
 
 done_testing;
