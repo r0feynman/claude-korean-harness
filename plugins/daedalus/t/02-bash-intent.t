@@ -20,6 +20,14 @@ my @read = (
     'while read l; do echo $l; done < a.txt', '(cd /tmp && ls)', '{ ls; pwd; }', '! grep -q x a',
     'echo "$(date)"', 'head=$(git rev-parse HEAD)', 'for f in $(ls); do cat $f; done',
     q{awk '{print $1}' a.txt}, q{awk -F: '{print $1}' /etc/passwd | sort}, '[[ -f a ]] && cat a',
+    # 버전과 도움말, perl과 python 한 줄 코드 (실제로 오탐이 났던 명령 포함)
+    'claude --version', 'node --version', 'python3 -V', 'gh --help', 'perl -v',
+    q{perl -ne 'print if /x/' a.txt}, q{perl -lane 'print $F[0]' a.txt}, q{perl -0777 -ne 'print length' a},
+    q{perl -Ilib -e 'use Harness::BashIntent; print Harness::BashIntent->new->is_read_only("ls")'},
+    q{perl -MJSON::PP -e 'print decode_json(q({"a":1}))->{a}'}, q{perl -pe 's/a/b/' a.txt},
+    q{perl -e 'open my $f, "<", "a" or die; print <$f>'}, q{perl -E 'say for 1..3' | head -2},
+    q{python3 -c 'import json,sys; print(json.load(open("a.json"))["k"])'}, q{python -c "print(1+1)"},
+    q{python3 -c 'print("a,b".replace(",", " "))'}, q{python3 -Ic 'import sys; print(sys.version)'},
 );
 my @write = (
     'echo hi > a.txt', 'mkdir x', 'rm -rf x', 'git commit -m x', 'git push', 'git switch -c feat',
@@ -31,6 +39,20 @@ my @write = (
     'while true; do git push; done', 'echo $((1+2))',
     q{awk '{print > "out"}' a}, q{awk 'BEGIN{system("rm x")}'}, q{awk '{print | "sh"}' a},
     q{awk -i inplace '{print}' a},
+    # perl과 python: 스크립트 파일, 그 자리 고침, 쓰기 함수, 명령 실행
+    'claude', 'claude --version extra', 'perl a.pl -e x', 'python3 a.py', 'python3 -m http.server',
+    'python3 a.py -c x', q{perl -pi -e 's/a/b/' f}, q{perl -i.bak -pe 's/a/b/' f}, q{perl -ipe 's/a/b/' f},
+    q{perl -e 'unlink "a"'}, q{perl -e 'open my $f, ">", "a"; print $f 1'}, q{perl -e 'open F, ">a"'},
+    q{perl -e 'open F, ">>", "a"'}, q{perl -e 'open F, "+<", "a"'}, q{perl -e 'open F, "-|", "ls"'},
+    q{perl -e 'open F, "ls |"'}, q{perl -e 'system("rm x")'}, q{perl -e 'print `rm x`'}, q{perl -e 'qx(rm x)'},
+    q{perl -MFile::Path=make_path -e 'make_path("x")'}, q{perl -e 'rename "a", "b"'}, q{perl -e 'mkdir "x"'},
+    q{python3 -c 'open("a","w").write("x")'}, q{python3 -c 'import os; os.remove("a")'},
+    q{python3 -c 'import shutil; shutil.rmtree("x")'}, q{python3 -c 'import subprocess; subprocess.run(["rm","x"])'},
+    q{python3 -c 'from pathlib import Path; Path("a").write_text("x")'}, q{python3 -c 'open("a", mode="a")'},
+    q{python3 -c 'import os; os.system("rm x")'}, q{python3 -c 'exec("x")'}, q{python3 -c 'print(1)' > out},
+    q{perl -ne 'BEGIN{$^I=""} s/a/b/; print' f}, q{perl -MFile::Temp=tempfile -e 'tempfile()'},
+    q{python3 -c 'import pandas as pd; pd.DataFrame().to_csv("a.csv")'}, q{python3 -c 'import sqlite3; sqlite3.connect("a.db")'},
+    q{python3 -c 'import numpy as np; np.save("a", [1])'},
 );
 ok $b->is_read_only($_), "읽기 전용: $_" for @read;
 ok !$b->is_read_only($_), "바꾸는 명령: $_" for @write;
