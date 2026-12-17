@@ -10,6 +10,7 @@
 - 인터뷰가 끝나면 테스트할 수 있는 작업 단위로 구현 계획을 세우고 사용자 승인을 받습니다. 구현은 메인 세션이 감독하고 서브에이전트가 맡으며, 각 작업 단위는 테스트를 먼저 실패시킨 뒤에만 구현할 수 있습니다(TDD).
 - Claude Code가 자연스럽고 간결한 한국어로 답하고, 영어 문장이 화면에 그대로 나오지 않게 합니다.
 - 작업 폴더의 새 작업을 `Projects/<이름>/`으로 모으고, 컨텍스트가 압축되어도 작업 일지로 맥락을 이어 갑니다.
+- 사용자가 원하면 에이전트용 브라우저 ego lite를 승인받아 설치하고 씁니다(선택, macOS만).
 
 ### 앞으로 할 것
 
@@ -18,7 +19,7 @@
 
 ## 구성
 
-플러그인은 `daedalus` 하나입니다. 공통 틀 하나 위에 아래 모듈 6개를 얹은 구조이고, 모듈은 하나씩 끄고 켤 수 있습니다.
+플러그인은 `daedalus` 하나입니다. 공통 틀 하나 위에 아래 모듈 7개를 얹은 구조이고, 모듈은 하나씩 끄고 켤 수 있습니다.
 
 | 모듈 | 하는 일 |
 |---|---|
@@ -28,6 +29,7 @@
 | `ContextSteward` | 컨텍스트 관리와 작업 일지 |
 | `DevFlow` | 요구사항 이해 확인, 모호성 인터뷰, 구현 계획, 서브에이전트 감독과 TDD |
 | `AskDecision` | 결정할 것을 질문 창으로 묻게 함 |
+| `EgoLite` | 사용자가 원할 때만 ego lite 브라우저를 쓰게 하고, 승인받은 뒤에만 설치 |
 
 ## 모듈별 설명
 
@@ -127,6 +129,21 @@ Claude Code의 기본 자동 압축(창이 거의 찼을 때 실행)은 그대�
 
 결정 질문 모듈은 답변 끝에 "골라 주세요", "진행할까요?" 같은 문장이 있으면 `AskUserQuestion`으로 다시 묻게 합니다(한 번만). 질문 창은 글이 많으면 읽기 어려우므로, 모든 질문에서 설명은 본문에 번호를 붙여 쓰고 질문 창은 짧게 묻게 합니다.
 
+### ego lite 브라우저 (`EgoLite`, 선택)
+
+[ego lite](https://github.com/citrolabs/ego-lite)는 AI 에이전트용 Chromium 브라우저입니다. 에이전트마다 따로 떨어진 작업 공간(Space)을 주고, 여러 동작을 JavaScript 한 번으로 묶어 실행해 빠릅니다. 대신 브라우저 본체는 소스가 공개되지 않았고, 브라우저에 가져온 로그인을 에이전트가 모두 쓸 수 있습니다. 그래서 기본 브라우저는 그대로 앱 내장 브라우저이고, ego lite는 사용자가 원할 때만 씁니다.
+
+| 구성 | 하는 일 |
+|---|---|
+| `UserPromptSubmit` 훅 | 사용자 메시지에 낱말 `ego`(대소문자 무시, `lego` 같은 낱말은 제외)나 "에고 라이트"가 나오면 그 세션에서 ego lite를 켭니다. 켜져 있으면 이 컴퓨터의 상태에 맞는 안내를 넣습니다: 설치됨(사용법, CLI가 PATH에 없으면 전체 경로), 없음(설치 승인 질문), 첫 설정 전(앱에서 첫 설정을 마치라는 안내), 미지원(내장 브라우저 사용). |
+| `PreToolUse` 훅 | 설치 명령은 사용자가 "ego lite 설치" 질문에서 "설치"를 고르기 전에는 막습니다. 설치 명령을 한 번 허용하는 순간 승인을 지우므로, 설치가 실패하거나 거절되어도 다시 하려면 다시 승인받아야 합니다. 설치로 보는 명령은 하네스 설치 명령, ego 설치 스크립트 실행(직접, `sh`, `source`, 셸로 넘기기), `cdn.ego.app` 내려받기, `ego lite.app`으로 복사나 이동, `ego-browser upgrade`입니다. ego lite를 켜지 않은 세션에서 `ego-browser`를 쓰면 막습니다(`command -v`, `which` 같은 확인 명령은 제외). 서브에이전트도 같습니다. |
+| `PostToolUse` 훅 | 설치 승인 답을 기록합니다. |
+
+- **설치 명령:** `plugins/daedalus/bin/ego-lite-install`. 검토한 커밋(citrolabs/ego-lite `aa6659cf`, v2.3.0)에 고정한 ego lite 설치 스크립트를 받아 실행합니다. 설치 스크립트는 앱을 `/Applications`에 넣고 macOS 격리 표시를 지운 뒤 앱을 엽니다. 실패하면 관리자 암호(sudo)를 물을 수 있습니다. 고정 커밋을 바꾸려면 새 스크립트를 검토한 뒤 이 파일의 `EGO_LITE_COMMIT`를 고칩니다.
+- **첫 설정:** 앱이 열리면 사용자가 첫 설정을 마쳐야 `ego-browser` 명령이 `~/.local/bin`에 생깁니다. 이때 묻는 Chrome 데이터 가져오기는 건너뛰기를 권합니다. 필요한 사이트에만 직접 로그인하는 편이 안전합니다.
+- **dev-flow와의 관계:** ego 명령은 "작업"으로 판정합니다. 대기 상태에서는 `: dev-flow task` 뒤에 쓸 수 있고, 인터뷰와 계획 단계에서는 막힙니다. 구현 단계에서는 서브에이전트만 쓸 수 있으며, `ego-browser skill`과 따옴표 친 heredoc 형식(`ego-browser nodejs <<'JS'` … `JS`)만 허용합니다(`etc/dev-flow.conf`의 `subagent_heredoc_allow`). 명령 이름은 `ego-browser`나 `~/.local/bin/ego-browser`만 받습니다. 설치도 대기 상태에서만 할 수 있습니다.
+- **제거:** 자동 제거는 없습니다. `/Applications/ego lite.app`과 `~/.local/bin/ego-browser`를 지우면 됩니다. 브라우저 데이터(쿠키, 로그인)는 앱 데이터 폴더에 남을 수 있습니다. ego lite 공식 문서에 제거 방법이 없어서 위치는 확인하지 못했습니다.
+
 ## 구조
 
 기능을 부품 단위로 고칠 수 있도록 객체지향으로 나누었습니다. 모든 훅 이벤트가 진입점 하나를 부르고, `etc/modules.conf`에 등록된 모듈이 일을 나누어 맡습니다. 모듈마다 상태 칸이 따로 있어서 한 모듈을 고쳐도 다른 모듈의 상태는 건드리지 않습니다. 한 모듈이 오류를 내도 다른 모듈은 계속 동작하고, 오류는 `~/.claude/harness/logs/errors.log`에 남습니다.
@@ -134,6 +151,7 @@ Claude Code의 기본 자동 압축(창이 거의 찼을 때 실행)은 그대�
 ```
 plugins/daedalus/
   bin/harness                    진입점. 모든 훅 이벤트가 이 파일 하나를 부릅니다.
+  bin/ego-lite-install           검토한 커밋에 고정한 ego lite 설치 명령
   etc/modules.conf               켜 둘 모듈과 각 모듈이 받는 이벤트
   etc/dev-flow.conf              인터뷰 기준값, 에이전트 상한, 메인 세션 허용 경로
   hooks/hooks.json               훅 등록
@@ -144,13 +162,14 @@ plugins/daedalus/
     Store.pm                     세션별 상태. 모듈마다 자기 칸만 씁니다.
     Registry.pm  Module.pm       모듈 불러오기와 모듈 기본 클래스
     Config.pm  Log.pm  Transcript.pm  BashIntent.pm   공용 도구
-    Module/*.pm                  모듈 6개 (KoreanOutput, Concise, ProjectsWorkspace, ContextSteward, DevFlow, AskDecision)
+    Module/*.pm                  모듈 7개 (KoreanOutput, Concise, ProjectsWorkspace, ContextSteward, DevFlow, AskDecision, EgoLite)
     KoreanOutput/                영어 문장 판별, 코드 블록 추적, 가림 표시, 대화 기록 읽기
     ProjectsWorkspace/           셸 명령 토큰 나누기, Bash 해석, 경로 판정, 프로젝트 목록
     ContextSteward/              사용량 읽기, 창 크기 추정, 작업 일지 찾기
     DevFlow/                     단계(Idle, Confirm, Interview, Plan, Implement), 분류표, 모호 지점, 질문 검사, 약속 문구,
                                  계획서 읽기(PlanFile), 에이전트 수 세기(AgentSlots), TDD 단계(TddUnit), 메인 세션 허용 범위(MainPolicy)
     AskDecision/                 결정을 묻는 문장 찾기
+    EgoLite/                     ego 명령 판정(설치, 사용), 설치 상태 확인
   t/                             클래스별 테스트 (prove -l t/)
   t/legacy/                      옮기기 전 스크립트. 새 모듈과 결과가 같은지 비교하는 데 씁니다.
 ```
@@ -243,6 +262,7 @@ mkdir -p Projects .claude && touch .claude/projects-workspace
 - 훅은 `/compact`를 직접 실행할 수 없습니다. context-steward는 압축을 권하기만 하고, 실제 압축은 사용자가 `/compact`를 입력하거나 기본 자동 압축이 실행합니다.
 - 훅은 컨텍스트 창 크기를 직접 받지 못해 추정합니다. 추정이 틀리면 `CLAUDE_CONTEXT_WINDOW`로 지정하세요.
 - dev-flow에서 요청이 요구사항인지 판단하는 것은 Claude입니다. 훅은 판단을 건너뛰지 못하게 막을 뿐, 판단이 맞는지는 알지 못합니다.
+- 테스트 파일만 고치는 코드 단위(예: 다른 단위 때문에 깨진 기존 테스트 고치기)는 green 단계를 거칠 수 없어 끝낼 수 없습니다. 지금은 이런 단위를 "설정" 종류로 적어 TDD 검사 없이 끝냅니다.
 - 구현 단계의 TDD 검사는 파일 경로와 테스트 종료 코드만 봅니다. 테스트가 의미 있는지, refactor에서 실제로 정리했는지는 판단하지 않습니다.
 - Bash로 파일을 바꾸는지는 명령 모양으로 판단합니다. 스크립트 파일을 실행하거나, 허용한 패키지 설치 명령이 무언가를 쓰는 것까지는 알 수 없습니다.
 - 메인 세션이 배정한 단위를 다른 서브에이전트가 먼저 `unit` 신호로 알리면 가져갈 수 있습니다.
@@ -251,7 +271,12 @@ mkdir -p Projects .claude && touch .claude/projects-workspace
 - 이 규칙들은 Claude의 실수를 막기 위한 것이지 보안 장치가 아닙니다. 셸 따옴표를 비트는 속임수(예: `echo \' ; 명령 ; echo \'`)처럼 일부러 판정을 피하려는 명령은 막지 못할 수 있습니다.
 - 서브에이전트에게 허용한 검사 명령(`prove`, `pytest` 등)으로 다른 단위의 테스트도 실행할 수는 있습니다. 다만 TDD 기록에는 맡은 단위의 테스트 실행만 남습니다.
 - 서브에이전트를 구분하는 값(`agent_id`)과 세션 번호는 Claude Code가 훅에 넘겨 주는 값에 기댑니다.
+- 여러 서브에이전트가 동시에 테스트를 돌릴 때 테스트 결과가 TDD 기록에 남지 않은 일이 한 번 있었습니다(2026-12-17, 원인은 확인하지 못함). 같은 입력으로 훅을 흉내 내면 정상으로 기록됩니다. 이런 일이 생기면 `: dev-flow release <단위>`로 되돌린 뒤 한 단위씩 다시 맡깁니다.
 - dev-flow의 결정 질문 검사는 문장 형태로 찾기 때문에, 결정이 아닌 질문을 잡거나 다른 표현을 놓칠 수 있습니다.
+- ego lite 자동 설치는 macOS만 지원합니다. 설치 스크립트는 고정했지만, 그 스크립트가 받는 앱 파일(DMG)은 ego lite 쪽이 정하며 무결성 검사를 하지 않습니다. 앱이 스스로 업데이트하는 것도 막지 않습니다.
+- ego lite를 켜는 판정은 메시지에 낱말 `ego`나 "에고 라이트"가 있는지만 봅니다. "ego lite는 쓰지 마"처럼 부정하는 문장에도 켜집니다. 켜져도 설치는 승인 질문을 거칩니다.
+- `ego-browser nodejs` 스크립트는 Node에서 실행되므로 다른 프로그램을 실행할 수도 있습니다. 그래서 ego를 켠 세션에서는 서브에이전트가 이 스크립트로 구현 단계의 파일 제한과 TDD 제한을 피할 수 있습니다.
+- `sudo -u`, `timeout`, `xargs`, `eval`처럼 다른 명령을 감싸는 명령 뒤에 숨긴 ego 설치나 사용은 놓칠 수 있습니다.
 
 ## 출처와 라이선스
 
@@ -259,3 +284,4 @@ mkdir -p Projects .claude && touch .claude/projects-workspace
 - `korean-natural` 출력 스타일의 앞부분은 [snflkd/fluent-korean](https://github.com/snflkd/fluent-korean) (MIT) 원문을 그대로 사용했습니다.
 - 번역투 치환 표와 점검 항목은 [urunimi/skills](https://github.com/urunimi/skills)의 korean-polish (Apache License 2.0)를 바탕으로 항목을 골라 고쳐 썼습니다.
 - 두 원본의 라이선스 전문은 [plugins/daedalus/licenses/](plugins/daedalus/licenses/)에 있습니다.
+- ego lite는 이 저장소에 포함하지 않습니다. 설치 명령이 [citrolabs/ego-lite](https://github.com/citrolabs/ego-lite)의 설치 스크립트(MIT)를 받아 실행하고, 브라우저 앱은 ego lite 쪽에서 따로 배포합니다.
