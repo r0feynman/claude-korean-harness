@@ -86,8 +86,16 @@ is run_hook($home, 'PreToolUse', { tool_name => 'Write', tool_input => { file_pa
 is run_hook($home, 'PreToolUse', { tool_name => 'Write', tool_input => { file_path => 'lib/x.pm' }, prompt_id => 'p4' })->{code}, 2, '계획 단계에서 코드 쓰기는 막음';
 
 # ---- 신호: requirement, cancel, 잘못된 신호 ----
+$r = run_hook($home, 'PreToolUse', { tool_name => 'Bash', tool_input => { command => ': dev-flow requirement "결제 기능"' }, prompt_id => 'p5' });
+is $r->{code}, 2, '계획 단계의 requirement는 승인 없이 처리하지 않고 막음';
+is phase(), 'plan', '막힌 requirement로는 단계가 바뀌지 않음';
+{
+    my @stop = [CANCEL_HEADER, '계획을 그만둘까요?', [['계속하기 (추천)', '하던 일을 이어 갑니다.'], ['그만두기', '흐름을 끝냅니다.']]];
+    run_hook($home, 'PostToolUse', { %{ answered_input({ $stop[0][1] => '그만두기' }, @stop) }, prompt_id => 'p5' });
+}
+is phase(), 'idle', '그만두기로 흐름을 끝냄';
 run_hook($home, 'PreToolUse', { tool_name => 'Bash', tool_input => { command => ': dev-flow requirement "결제 기능"' }, prompt_id => 'p5' });
-is phase(), 'confirm', 'requirement 신호로 흐름 시작';
+is phase(), 'confirm', '그만둔 뒤에는 requirement 신호로 흐름 시작';
 like run_hook($home, 'UserPromptSubmit', { prompt_id => 'p6' })->{out}, qr/요구사항: 결제 기능/, '제목을 안내에 표시';
 run_hook($home, 'PreToolUse', { tool_name => 'Bash', tool_input => { command => ': dev-flow cancel' }, prompt_id => 'p6' });
 is phase(), 'idle', 'cancel 신호로 흐름 종료';
@@ -221,7 +229,18 @@ my $sig_bash = sub { my ($cmd, %o) = @_; run_hook($sig_home, 'PreToolUse', { too
         ': dev-flow task `rm lib/A.pm`',
         ': dev-flow task $(rm lib/A.pm)',
         ": dev-flow task\nrm lib/A.pm",
-        ': dev-flow point "x; y" 영향=1',
+        ": dev-flow task\rrm lib/A.pm",
+        ': dev-flow requirement "$(rm lib/A.pm)"',
+        ': dev-flow requirement "a `rm lib/A.pm` b"',
+        ': dev-flow requirement "a',
+        ": dev-flow requirement 'a",
+        ': dev-flow requirement \\"a; rm lib/A.pm\\"',
+        q{: dev-flow requirement \'a; rm lib/A.pm \'},
+        ": dev-flow requirement \"a\nb\"",
+        ": dev-flow requirement 'a\nb'",
+        ': dev-flow requirement "a\\" ; rm lib/A.pm',
+        ': dev-flow requirement "a"; rm lib/A.pm',
+        ": dev-flow requirement 'a'&& rm lib/A.pm",
     );
     for my $cmd (@chained) {
         ok looks_like_signal($cmd), "신호처럼 시작함: $cmd";
@@ -244,6 +263,25 @@ my $sig_bash = sub { my ($cmd, %o) = @_; run_hook($sig_home, 'PreToolUse', { too
     is_deeply [ parse_signal(": dev-flow task\n") ], ['task', ''], '끝의 줄바꿈만 있으면 신호';
     seed_at($sig_home, phase => 'interview');
     is $sig_bash->(': dev-flow point "지점" 영향=2 불확실성=1 가정="a, b (c)"')->{code}, 0, '따옴표 인자 신호는 통과';
+
+    # 따옴표 안의 글자: 작은따옴표 안은 모두 허용, 큰따옴표 안은 백틱과 $(만 막음
+    my %quoted = (
+        ': dev-flow requirement "로그인 & 가입"'  => ['requirement', '로그인 & 가입'],
+        ": dev-flow requirement 'a;b'"            => ['requirement', 'a;b'],
+        ": dev-flow requirement 'a \$(b) `c` | d'" => ['requirement', 'a $(b) `c` | d'],
+        ': dev-flow requirement "a | b < c > d; e"' => ['requirement', 'a | b < c > d; e'],
+        ': dev-flow requirement "say \\"hi\\" & go"' => ['requirement', '"say \\"hi\\" & go"'],
+        ': dev-flow point "응답" 영향=2 불확실성=3 가정="응답 > 1초"' => ['point', '"응답" 영향=2 불확실성=3 가정="응답 > 1초"'],
+    );
+    for my $cmd (sort keys %quoted) {
+        is_deeply [ parse_signal($cmd) ], $quoted{$cmd}, "따옴표 안의 글자는 신호로 읽음: $cmd";
+    }
+    seed_at($sig_home, phase => 'interview');
+    is $sig_bash->(': dev-flow point "응답" 영향=2 불확실성=3 가정="응답 > 1초"')->{code}, 0, '따옴표 안의 > 는 통과';
+    seed_at($sig_home, phase => 'idle');
+    is $sig_bash->(': dev-flow requirement "로그인 & 가입"')->{code}, 0, '따옴표 안의 & 는 통과';
+    is state_at($sig_home)->{title}, '로그인 & 가입', '따옴표를 벗긴 제목을 기록';
+    is_deeply [ parse_signal("  : dev-flow requirement 'a;b'  \n") ], ['requirement', 'a;b'], '앞뒤 공백은 무시';
 }
 
 # ---- cancel: plan, implement 단계는 사용자 승인 뒤에만 ----
@@ -273,6 +311,35 @@ my $sig_bash = sub { my ($cmd, %o) = @_; run_hook($sig_home, 'PreToolUse', { too
         is $st->{agents}{limit}, undef, "$ph: 그만두면 상한을 되돌림";
         like $r->{json}{hookSpecificOutput}{additionalContext}, qr/흐름을 끝냈습니다/, "$ph: 끝냈다고 알림";
         is $write_at->("c-$ph"), 2, "$ph: 그만둔 요청에서도 수정 전에 다시 분류해야 함";
+    }
+    # requirement, deliverable도 plan, implement 단계에서는 승인 뒤에만
+    for my $ph ('plan', 'implement') {
+        for my $act ('requirement', 'deliverable') {
+            seed_at($sig_home, phase => $ph, plan => mini_plan($ph eq 'implement' ? 1 : 0), work => { U1 => { status => 'active' } });
+            my $r = $sig_bash->(": dev-flow $act 새 일", prompt_id => "n-$ph");
+            is $r->{code}, 2, "$ph 단계의 $act 는 바로 처리하지 않고 막음";
+            like $r->{err}, qr/지금 진행 중인 요구사항\(계획 또는 구현\)이 있습니다/, "$ph/$act: 진행 중인 흐름이 있다고 알림";
+            like $r->{err}, qr/먼저 사용자 승인을 받아 지금 흐름을 그만둡니다/, "$ph/$act: 먼저 그만두라고 안내";
+            like $r->{err}, qr/header "흐름 취소"/, "$ph/$act: 질문 제목 안내";
+            like $r->{err}, qr/"계속하기 \(추천\)"과 "그만두기"/, "$ph/$act: 선택지 안내";
+            my $st = state_at($sig_home);
+            is $st->{phase}, $ph, "$ph/$act: 단계는 그대로";
+            is $st->{title}, '알림', "$ph/$act: 제목도 그대로";
+            ok exists $st->{plan}, "$ph/$act: 계획도 그대로";
+        }
+        $answer->('그만두기', "n-$ph");
+        is state_at($sig_home)->{phase}, 'idle', "$ph: 그만두기로 흐름을 끝냄";
+        is $sig_bash->(': dev-flow requirement 새 일', prompt_id => "n-$ph")->{code}, 0, "$ph: 그만둔 뒤에는 requirement 통과";
+        is state_at($sig_home)->{phase}, 'confirm', "$ph: 그만둔 뒤 새 흐름 시작";
+        is state_at($sig_home)->{title}, '새 일', "$ph: 새 제목 기록";
+    }
+    for my $ph ('idle', 'confirm', 'interview') {
+        for my $act ('requirement', 'deliverable') {
+            seed_at($sig_home, phase => $ph);
+            is $sig_bash->(": dev-flow $act 새 일", prompt_id => "n-$ph")->{code}, 0, "$ph 단계의 $act 는 바로 처리";
+            is state_at($sig_home)->{phase}, 'confirm', "$ph/$act: 새 흐름 시작";
+            is state_at($sig_home)->{kind}, $act, "$ph/$act: 종류 기록";
+        }
     }
     for my $ph ('idle', 'confirm', 'interview') {
         seed_at($sig_home, phase => $ph);

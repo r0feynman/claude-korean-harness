@@ -4,7 +4,9 @@ package Harness::DevFlow::PlanFile;
 # "전체 테스트: `명령`" 줄을 전체 테스트 명령으로 읽습니다.
 # "기준 폴더: `경로`" 줄이 있으면 계획의 파일 경로와 테스트 명령의 기준 폴더로 읽습니다.
 # 코드 단위는 파일 목록에 테스트 파일(TddUnit 기준)이 하나 이상 있어야 합니다.
-# 선행 관계로 이어지지 않는 단위끼리 같은 파일을 고치면 병렬 충돌로 봅니다.
+# 단위마다 파일을 기준 폴더와 합쳐 정규화한 저장소 루트 기준 경로를 paths(files와 같은 순서)에 둡니다.
+# files는 적은 그대로 둡니다. 정규화 결과가 루트를 벗어나거나 파일이 / 로 시작하면 오류입니다.
+# 선행 관계로 이어지지 않는 단위끼리 같은 파일(paths 기준)을 고치면 병렬 충돌로 봅니다.
 use strict;
 use warnings;
 use utf8;
@@ -31,7 +33,7 @@ sub parse {
     } elsif (!@$units) {
         push @err, '계획 표에 단위가 없습니다';
     } else {
-        push @err, _check_units($units);
+        push @err, _check_units($units, $base);
     }
     push @err, '전체 테스트 줄이 없습니다. "전체 테스트: `명령`" 줄을 적어 주세요'
         unless defined $full && length $full;
@@ -142,10 +144,11 @@ sub _units {
 # ---- 검사 ----
 
 sub _check_units {
-    my ($units) = @_;
+    my ($units, $base) = @_;
     my (@err, %seen);
     for my $u (@$units) {
         my $id = $u->{id};
+        push @err, _set_paths($u, $base);
         push @err, "단위 이름 '${id}'이 형식에 맞지 않습니다. 영문자로 시작하고 영문자, 숫자, _, -만 씁니다"
             unless $id =~ /^[A-Za-z][A-Za-z0-9_-]*$/;
         push @err, "단위 이름이 중복됩니다: $id" if $seen{$id}++ == 1;
@@ -167,6 +170,37 @@ sub _check_units {
     my @cycle = _cycle($units, \%unit);
     return (@err, '선행 순환: ' . join(' → ', @cycle)) if @cycle;
     return (@err, _conflicts($units, \%unit));
+}
+
+# 단위의 files를 기준 폴더와 합쳐 정규화한 루트 기준 경로를 {paths}에 둡니다.
+# 돌려주는 값: 오류 목록. 오류가 난 파일은 paths에 적은 그대로 둡니다.
+sub _set_paths {
+    my ($u, $base) = @_;
+    my @err;
+    $u->{paths} = [];
+    for my $f (@{ $u->{files} }) {
+        my ($p, $why) = _root_path($base, $f);
+        push @{ $u->{paths} }, $p // $f;
+        push @err, "$u->{id}: 파일 '${f}'${why}" if $why;
+    }
+    return @err;
+}
+
+# 돌려주는 값: (루트 기준 경로) 또는 (undef, 오류 문장 뒷부분).
+# . 과 빈 칸을 지우고 .. 은 앞 칸과 함께 지웁니다.
+sub _root_path {
+    my ($base, $file) = @_;
+    return (undef, '는 절대 경로입니다. 기준 폴더 기준 상대 경로로 적습니다') if $file =~ m{^/};
+    my @out;
+    for my $part (split m{/}, length $base ? "$base/$file" : $file) {
+        next if $part eq '' || $part eq '.';
+        if ($part ne '..') { push @out, $part; next }
+        return (undef, '가 저장소 루트를 벗어납니다. 기준 폴더에서 저장소 루트 안을 가리키도록 적습니다')
+            unless @out;
+        pop @out;
+    }
+    return (undef, '는 저장소 루트 자체를 가리킵니다. 파일 경로를 적습니다') unless @out;
+    return (join '/', @out);
 }
 
 # 선행 순환이 있으면 순환 경로(처음 단위로 끝남)를 돌려줍니다.
@@ -208,8 +242,8 @@ sub _conflicts {
         for my $j ($i + 1 .. $#$units) {
             my ($x, $y) = map { $_->{id} } @$units[ $i, $j ];
             next if $x eq $y || $before{$x}{$y} || $before{$y}{$x};
-            my %mine = map { $_ => 1 } @{ $units->[$i]{files} };
-            my @shared = grep { $mine{$_} } @{ $units->[$j]{files} };
+            my %mine = map { $_ => 1 } @{ $units->[$i]{paths} };
+            my @shared = grep { $mine{$_} } @{ $units->[$j]{paths} };
             next unless @shared;
             push @err, "병렬 충돌: ${x}와 ${y}는 선행으로 이어지지 않는데 같은 파일("
                 . join(', ', @shared) . ")을 고칩니다. 한쪽을 다른 쪽의 선행으로 두어 직렬로 바꿉니다";

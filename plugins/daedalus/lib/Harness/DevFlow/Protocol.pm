@@ -58,11 +58,27 @@ sub looks_like_signal {
     return defined $cmd && $cmd =~ /^\s*:\s+dev-flow\b/ ? 1 : 0;
 }
 
-# 신호 뒤나 안에 다른 명령을 붙일 수 있는 글자: ; & | < > 백틱 $( 줄바꿈. 따옴표 안이어도 단순하게 막습니다.
+# 신호 뒤나 안에 다른 명령을 붙일 수 있는지 봅니다. 명령을 왼쪽부터 읽으며 따옴표 상태를 따라갑니다.
+#   작은따옴표 안: 셸이 아무것도 해석하지 않으므로 모든 글자를 허용합니다.
+#   큰따옴표 안: 셸이 실행하는 백틱과 `$(`만 막습니다. `\"`처럼 역슬래시 뒤 글자는 이스케이프로 건너뜁니다.
+#   따옴표 바깥: `; & | < >`, 백틱, `$(`를 막습니다. 역슬래시 뒤 글자는 이스케이프로 건너뜁니다(`\'`는 따옴표가 아님).
+#   어디서든 줄바꿈과 닫히지 않은 따옴표는 막습니다. 앞뒤 공백과 줄바꿈은 무시합니다.
 sub _has_shell_syntax {
     my ($cmd) = @_;
-    (my $body = $cmd) =~ s/^\s+|\s+\z//g;    # 앞뒤의 공백과 줄바꿈은 무시합니다.
-    return $body =~ /[;&|<>`\n\r]|\$\(/ ? 1 : 0;
+    (my $body = $cmd) =~ s/^\s+|\s+\z//g;
+    return 1 if $body =~ /[\n\r]/;
+    my $quote = '';    # '', "'", '"'
+    my @c = split //, $body;
+    for (my $i = 0; $i < @c; $i++) {
+        my $ch = $c[$i];
+        if ($quote eq "'") { $quote = '' if $ch eq "'"; next }
+        if ($ch eq '\\') { $i++; next }
+        return 1 if $ch eq '`' || ($ch eq '$' && ($c[$i + 1] // '') eq '(');
+        if ($quote eq '"') { $quote = '' if $ch eq '"'; next }
+        if ($ch eq "'" || $ch eq '"') { $quote = $ch; next }
+        return 1 if $ch =~ /[;&|<>]/;
+    }
+    return length $quote ? 1 : 0;
 }
 
 # 신호 명령: Bash로 `: dev-flow <동작> [인자]`를 실행합니다. `:`는 아무 일도 하지 않는 셸 명령이라 안전합니다.

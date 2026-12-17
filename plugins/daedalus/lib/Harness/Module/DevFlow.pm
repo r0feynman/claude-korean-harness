@@ -8,7 +8,9 @@ package Harness::Module::DevFlow;
 #   deliverable: 결과물(조사 보고서, 문서, 아티팩트 등)을 만드는 요청. 이해 확인만 거치고 인터뷰는 하지 않습니다.
 #   공통 신호(task, requirement, deliverable, cancel)는 PreToolUse에서 바로 처리합니다.
 #   신호는 명령 전체가 신호 한 줄일 때만 인정합니다. `: dev-flow`로 시작하는데 다른 명령이 붙어 있으면 막습니다.
-#   plan, implement 단계의 cancel은 바로 처리하지 않고 막은 뒤, AskUserQuestion "흐름 취소"에서 "그만두기"를 고르면 끝냅니다.
+#   따옴표 안의 글자는 셸 규칙대로 봅니다(Protocol::parse_signal). 예: `: dev-flow requirement "로그인 & 가입"`은 신호입니다.
+#   plan, implement 단계의 cancel, requirement, deliverable은 바로 처리하지 않고 막습니다.
+#   AskUserQuestion "흐름 취소"에서 "그만두기"를 고르면 흐름이 끝나고, 그 뒤에 새 흐름을 시작할 수 있습니다.
 #   cancel은 classified_prompt를 기록하지 않습니다. 취소한 요청에서 이어 고치려면 다시 분류해야 합니다.
 #   단계 전용 신호(예: 인터뷰의 table, point, 계획의 plan)는 PostToolUse에서 단계 객체가 처리하고 결과를 Claude에게 알려 줍니다.
 #   하위 에이전트(서브에이전트)는 공통 신호를 보낼 수 없습니다(막음). 흐름은 메인 세션만 바꿉니다.
@@ -45,7 +47,8 @@ use constant PHASES => [
     'Harness::DevFlow::Phase::Implement',
 ];
 use constant COMMON_SIGNALS => { map { $_ => 1 } qw(task requirement deliverable cancel) };
-use constant GUARDED_CANCEL => { map { $_ => 1 } qw(plan implement) };    # 사용자 승인 뒤에만 취소하는 단계
+use constant GUARDED_PHASES  => { map { $_ => 1 } qw(plan implement) };    # 지금 흐름을 사용자 승인 뒤에만 끝내는 단계
+use constant GUARDED_SIGNALS => { map { $_ => 1 } qw(cancel requirement deliverable) };    # 지금 흐름을 끝내는 신호
 
 sub init {
     my ($self) = @_;
@@ -139,7 +142,8 @@ sub on_pre_tool_use {
     }
     return $self->result->block("[dev-flow] 신호처럼 보이지만 신호로 처리하지 않고 막았습니다. "
         . "신호는 다른 명령과 함께 쓰지 않습니다. `: dev-flow ...` 한 줄만 따로 실행합니다. "
-        . "`;`, `&`, `|`, `<`, `>`, 백틱, `\$(`, 줄바꿈은 따옴표 안에서도 쓸 수 없습니다.") if looks_like_signal($cmd);
+        . "따옴표 바깥의 `;`, `&`, `|`, `<`, `>`와 큰따옴표 안이나 바깥의 백틱, `\$(`는 쓸 수 없습니다. "
+        . "이런 글자는 작은따옴표로 감쌉니다. 줄바꿈과 닫히지 않은 따옴표도 쓸 수 없습니다.") if looks_like_signal($cmd);
     my $phase = $self->current($state);
     return $phase->before_subagent_tool($ctx, $state, $self) if $ctx->is_subagent;
     if ($self->is_agent_tool($ctx) && $phase->name eq 'implement') {
@@ -200,6 +204,8 @@ sub on_subagent_stop {
 
 sub common_signal {
     my ($self, $ctx, $state, $act, $arg) = @_;
+    my $name = $self->current($state)->name;
+    return $self->guarded_block($name, $act) if GUARDED_PHASES->{$name} && GUARDED_SIGNALS->{$act};
     if ($act eq 'task') {
         $state->set(classified_prompt => $ctx->prompt_id) if defined $ctx->prompt_id;
     }
@@ -207,14 +213,22 @@ sub common_signal {
         $self->start($state, $arg, $act);
     }
     elsif ($act eq 'cancel') {
-        my $name = $self->current($state)->name;
-        return $self->result->block("[dev-flow] 지금 단계($name)에서는 cancel을 바로 처리하지 않습니다. "
-            . "구현 계획이나 구현을 그만두려면 사용자 승인이 필요합니다. "
-            . 'AskUserQuestion header "' . CANCEL_HEADER . '", 선택지 "' . CANCEL_KEEP . ' ' . RECOMMEND_MARK . '"과 "' . CANCEL_STOP . '"로 묻습니다. '
-            . '사용자가 "' . CANCEL_STOP . '"를 고르면 흐름이 끝납니다.') if GUARDED_CANCEL->{$name};
         $self->abort($state);
     }
     return undef;
+}
+
+# plan, implement 단계에서 지금 흐름을 끝내는 신호를 막고, "흐름 취소" 질문으로 승인받으라고 안내합니다.
+sub guarded_block {
+    my ($self, $name, $act) = @_;
+    my $why = $act eq 'cancel'
+        ? "지금 단계($name)에서는 cancel을 바로 처리하지 않습니다. 구현 계획이나 구현을 그만두려면 사용자 승인이 필요합니다. "
+        : "지금 단계($name)에서는 $act 신호를 바로 처리하지 않습니다. 지금 진행 중인 요구사항(계획 또는 구현)이 있습니다. "
+          . '새 흐름을 시작하려면 먼저 사용자 승인을 받아 지금 흐름을 그만둡니다. ';
+    return $self->result->block("[dev-flow] $why"
+        . 'AskUserQuestion header "' . CANCEL_HEADER . '", 선택지 "' . CANCEL_KEEP . ' ' . RECOMMEND_MARK . '"과 "' . CANCEL_STOP . '"로 묻습니다. '
+        . '사용자가 "' . CANCEL_STOP . '"를 고르면 흐름이 끝납니다.'
+        . ($act eq 'cancel' ? '' : " 그 뒤에 `: dev-flow $act <제목>`을 다시 보냅니다."));
 }
 
 # 동시 실행 서브에이전트 자리가 없으면 막는 결과, 있으면 undef
