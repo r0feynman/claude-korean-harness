@@ -123,8 +123,8 @@ like do { open my $fh, '<:encoding(UTF-8)', "$TestKit::ROOT/etc/dev-flow.conf" o
     ok $p2->mkdir_allowed($cwd, 'mkdir -p spec'), '전체 경로 항목의 폴더 부분 허용';
     ok !$p2->mkdir_allowed($cwd, 'mkdir -p spec/x'), '전체 경로 항목의 폴더 아래 다른 폴더는 막음';
 
-    ok $phase->is_approval($_), "승인 답: '$_'" for ('승인', '승인 (추천)', '  승인 (추천) ');
-    ok !$phase->is_approval($_), "승인이 아닌 답: '$_'" for ('승인 전에 U3을 나눠 주세요', '승인합니다', '고칠 부분 있어요', '', '승인(추천)');
+    ok $phase->is_approval($_), "승인 답: '$_'" for ('승인', '승인 (추천)', '  승인 (추천) ', '승인(추천)', ' 승인(추천) ');
+    ok !$phase->is_approval($_), "승인이 아닌 답: '$_'" for ('승인 전에 U3을 나눠 주세요', '승인합니다', '고칠 부분 있어요', '', '승인(추천)요', '승인 ( 추천 )');
 }
 
 # ---- 훅: 인터뷰 종료 → plan 단계 ----
@@ -236,6 +236,7 @@ like $msg, qr/계획 승인/, '승인 질문 방법 안내';
 my $plan = state()->{plan};
 ok $plan, '통과한 계획은 상태에 저장';
 is $plan->{path}, "$work/docs/plans/good.md", '경로는 cwd 기준으로 바꿔 저장';
+is $plan->{root}, $work, 'git 저장소가 아니면 그때의 cwd를 plan.root로 저장';
 is $plan->{full_test}, 'prove -l t/', '전체 테스트 명령 저장';
 is scalar @{ $plan->{units} }, 4, '단위 저장';
 is $plan->{approved}, 0, '아직 승인 안 됨';
@@ -253,7 +254,8 @@ ok !exists state()->{plan}, '읽지 못해도 저장된 계획을 지움';
 # 고칠 부분이 있으면 다시 plan 신호
 post(': dev-flow plan docs/plans/good.md');
 $r = run_hook($home, 'PostToolUse', answered_input({ $approve[0][1] => '고칠 부분 있어요' }, @approve));
-like ctx_of($r), qr/다시.*plan/s, '고칠 부분이 있으면 고쳐서 다시 plan 신호를 보내라고 안내';
+like ctx_of($r), qr/승인하지 않았습니다\(답: 고칠 부분 있어요\)/, '승인하지 않았다고 받은 답과 함께 알림';
+like ctx_of($r), qr/계획서를 고친 뒤 `: dev-flow plan <경로>`로 다시 검사받습니다/, '고쳐서 다시 plan 신호를 보내라고 안내';
 is state()->{phase}, 'plan', '여전히 plan 단계';
 ok !exists state()->{plan}, '승인이 아닌 답을 받으면 저장된 계획을 지움';
 
@@ -290,21 +292,113 @@ run_hook($home, 'PostToolUse', { %{ answered_input({ $cancel[0][1] => '그만두
 is state()->{phase}, 'idle', 'cancel로 대기 단계';
 ok !exists state()->{plan}, 'cancel 하면 plan 상태가 지워짐';
 
-# start도 plan 상태를 지움
-{
-    local $home = new_home();
-    local $work = tempdir(CLEANUP => 1);
+# ---- 흐름 도우미: 새 HOME에서 plan 단계까지 ----
+sub to_plan_phase {
     run_hook($home, 'PreToolUse', bash(': dev-flow requirement 하나'));
     run_hook($home, 'PostToolUse', answered_input({ $confirm[0][1] => '맞아요' }, @confirm));
     post(': dev-flow table 목표=명확 범위=명확 하지않을것=명확 동작=명확 예외=명확 제약=명확 완료기준=명확 기존코드=해당없음');
     run_hook($home, 'PostToolUse', answered_input({ $end[0][1] => '마치기 (추천)' }, @end));
+}
+sub write_file { my ($path, $text) = @_; open my $fh, '>:encoding(UTF-8)', $path or die "$path: $!"; print $fh $text; close $fh }
+sub set_state {
+    my (%dev) = @_;
+    my $f = "$home/.claude/harness/state/test-session.json";
+    my $all = do { open my $fh, '<:raw', $f or die; local $/; JSON::PP->new->utf8->decode(<$fh>) };
+    $all->{DevFlow}{$_} = $dev{$_} for keys %dev;
+    open my $fh, '>:raw', $f or die; print $fh JSON::PP->new->utf8->encode($all); close $fh;
+}
+my $small_plan = "전체 테스트: `make test`\n\n| 단위 | 종류 | 선행 | 파일 | 테스트 |\n|---|---|---|---|---|\n| U1 | 코드 | - | a.c, t/a.t | make t1 |\n";
+
+# 새 요구사항은 지금 흐름을 그만둔 뒤에 시작함
+{
+    local $home = new_home();
+    local $work = tempdir(CLEANUP => 1);
+    to_plan_phase();
     make_path("$work/docs/plans");
-    write_plan('p.md', "전체 테스트: `make test`\n\n| 단위 | 종류 | 선행 | 파일 | 테스트 |\n|---|---|---|---|---|\n| U1 | 코드 | - | a.c, t/a.t | make t1 |\n");
+    write_plan('p.md', $small_plan);
     like post(': dev-flow plan docs/plans/p.md'), qr/검사를 통과/, '두 번째 계획 통과';
     ok state()->{plan}, '계획 저장';
-    run_hook($home, 'PreToolUse', bash(': dev-flow requirement 둘'));
-    is state()->{phase}, 'confirm', '새 요구사항 시작';
-    ok !exists state()->{plan}, 'start 하면 plan 상태가 지워짐';
+    is run_hook($home, 'PreToolUse', bash(': dev-flow requirement 둘', 'p4'))->{code}, 2, 'plan 단계의 requirement는 승인 없이 막음';
+    is state()->{phase}, 'plan', '막힌 requirement로는 단계가 바뀌지 않음';
+    ok state()->{plan}, '막힌 requirement로는 plan 상태가 남음';
+    run_hook($home, 'PostToolUse', { %{ answered_input({ $cancel[0][1] => '그만두기' }, @cancel) }, prompt_id => 'p4' });
+    is state()->{phase}, 'idle', '그만두기로 흐름을 끝냄';
+    ok !exists state()->{plan}, '그만두면 plan 상태가 지워짐';
+    run_hook($home, 'PreToolUse', bash(': dev-flow requirement 둘', 'p4'));
+    is state()->{phase}, 'confirm', '그만둔 뒤 새 요구사항 시작';
+    ok !exists state()->{plan}, '새 흐름에는 plan 상태가 없음';
 }
+
+# ---- 저장소 루트(plan.root) ----
+my $have_git = system('git --version >/dev/null 2>&1') == 0;
+subtest 'git 저장소의 하위 폴더에서 일할 때 루트 기준으로 판정' => sub {
+    plan skip_all => 'git이 없습니다' unless $have_git;
+    local $home = new_home();
+    my $repo = tempdir(CLEANUP => 1);
+    system('git', 'init', '-q', $repo) == 0 or plan skip_all => 'git init 실패';
+    make_path("$repo/sub", "$repo/docs/plans");
+    local $work = "$repo/sub";
+    to_plan_phase();
+    is state()->{phase}, 'plan', 'plan 단계';
+    is pre({ tool_name => 'Write', tool_input => { file_path => "$repo/docs/plans/p.md" } })->{code}, 0,
+        'plan 신호 전: 하위 폴더로 cd해도 루트의 docs/plans/p.md(절대 경로) 쓰기는 통과';
+    is pre({ tool_name => 'Write', tool_input => { file_path => "$repo/lib/Foo.pm" } })->{code}, 2, '루트의 코드 파일 쓰기는 막음';
+    is pre({ tool_name => 'Bash', tool_input => { command => "mkdir -p $repo/docs/plans" } })->{code}, 0, '루트의 docs/plans 만들기는 통과';
+    is pre({ tool_name => 'Bash', tool_input => { command => "mkdir -p $repo/lib" } })->{code}, 2, '루트의 다른 폴더 만들기는 막음';
+    is sub_pre({ tool_name => 'Write', tool_input => { file_path => "$repo/docs/plans/p.md" } })->{code}, 0, '서브에이전트도 루트 기준으로 판정';
+
+    write_file("$repo/docs/plans/p.md", $small_plan);
+    like post(': dev-flow plan ../docs/plans/p.md'), qr/검사를 통과/, '상대 경로 계획서는 cwd 기준으로 풂';
+    is state()->{plan}{root}, $repo, 'git 최상위 폴더를 plan.root에 저장(cwd와 같은 표기)';
+    my $else = tempdir(CLEANUP => 1);
+    is pre({ cwd => $else, tool_name => 'Write', tool_input => { file_path => "$repo/docs/plans/q.md" } })->{code}, 0,
+        'plan 신호 뒤에는 저장된 plan.root로 판정';
+    is pre({ cwd => $else, tool_name => 'Write', tool_input => { file_path => "$else/x.md" } })->{code}, 2,
+        '저장된 루트 바깥 파일은 막음';
+};
+
+subtest 'git 저장소가 아니면 그때의 cwd가 루트' => sub {
+    local $home = new_home();
+    my $plain = tempdir(CLEANUP => 1);
+    make_path("$plain/sub/docs/plans", "$plain/docs/plans");
+    local $work = "$plain/sub";
+    to_plan_phase();
+    is pre({ tool_name => 'Write', tool_input => { file_path => "$plain/docs/plans/p.md" } })->{code}, 2,
+        'cwd 바깥(위 폴더)의 계획서 쓰기는 막음';
+    is pre({ tool_name => 'Write', tool_input => { file_path => 'docs/plans/p.md' } })->{code}, 0, 'cwd 아래 계획서 쓰기는 통과';
+    write_plan('p.md', $small_plan);
+    like post(': dev-flow plan docs/plans/p.md'), qr/검사를 통과/, '계획 통과';
+    is state()->{plan}{root}, "$plain/sub", 'plan.root는 그때의 cwd';
+};
+
+# ---- 구현 중 계획 단계로 돌아온 뒤 서브에이전트가 멈추면 단위를 풂 ----
+subtest '계획 단계의 on_subagent_stop' => sub {
+    local $home = new_home();
+    local $work = tempdir(CLEANUP => 1);
+    to_plan_phase();
+    make_path("$work/docs/plans");
+    write_plan('p.md', "전체 테스트: `make test`\n\n| 단위 | 종류 | 선행 | 파일 | 테스트 |\n|---|---|---|---|---|\n"
+        . "| U1 | 코드 | - | a.c, t/a.t | make t1 |\n| U2 | 코드 | - | b.c, t/b.t | make t2 |\n| U3 | 문서 | U1 | README.md | 읽어서 확인 |\n");
+    like post(': dev-flow plan docs/plans/p.md'), qr/검사를 통과/, '계획 통과';
+    run_hook($home, 'PostToolUse', answered_input({ $approve[0][1] => '승인(추천)' }, @approve));
+    is state()->{phase}, 'implement', '띄어쓰기 없는 "승인(추천)"으로도 구현 단계로';
+    my $t = time;
+    set_state(work => {
+        U1 => { status => 'active', agent => 'a7', assigned_at => $t, tdd => { stage => 'green' } },
+        U2 => { status => 'active', agent => 'a8', assigned_at => $t },
+        U3 => { status => 'done' },
+    });
+    like post(': dev-flow plan docs/plans/p.md'), qr/검사를 통과/, '구현 중 plan 신호로 다시 검사';
+    is state()->{phase}, 'plan', '계획 단계로 돌아옴';
+    my $r = run_hook($home, 'SubagentStop', { agent_id => 'a7', agent_type => 'general-purpose', cwd => $work });
+    is $r->{code}, 0, 'SubagentStop 종료 코드 0';
+    is((($r->{json} // {})->{decision}) // '', '', '멈춤을 막지 않음');
+    is_deeply state()->{work}{U1}, { status => 'todo', tdd => { stage => 'green' } }, '멈춘 에이전트의 단위는 todo로, 묶음을 풀고 tdd 기록은 남김';
+    is state()->{work}{U2}{agent}, 'a8', '다른 에이전트의 단위는 그대로';
+    is state()->{work}{U2}{status}, 'active', '다른 에이전트의 단위 상태도 그대로';
+    is state()->{work}{U3}{status}, 'done', '끝난 단위는 그대로';
+    run_hook($home, 'SubagentStop', { agent_id => 'a9', agent_type => 'general-purpose', cwd => $work });
+    is state()->{work}{U2}{agent}, 'a8', '단위가 없는 에이전트가 멈춰도 바뀌지 않음';
+};
 
 done_testing;
