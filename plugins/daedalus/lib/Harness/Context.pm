@@ -21,6 +21,17 @@ sub source     { $_[0]{in}{source} // '' }
 sub transcript_path   { $_[0]{in}{transcript_path} }
 sub stop_hook_active  { $_[0]{in}{stop_hook_active} ? 1 : 0 }
 sub is_subagent       { defined $_[0]{in}{agent_id} ? 1 : 0 }
+sub agent_id          { $_[0]{in}{agent_id} }
+sub agent_type        { $_[0]{in}{agent_type} // '' }
+
+# 파일을 고치는 도구가 다루는 경로입니다. 그 밖의 도구는 undef입니다.
+my %PATH_KEY = (Write => 'file_path', Edit => 'file_path', MultiEdit => 'file_path', NotebookEdit => 'notebook_path');
+
+sub tool_file_path {
+    my ($self) = @_;
+    my $key = $PATH_KEY{ $self->tool_name } or return undef;
+    return $self->tool_input->{$key};
+}
 
 sub session_id {
     my $sid = $_[0]{in}{session_id} // '';
@@ -37,6 +48,15 @@ sub bash_command {
     my ($self) = @_;
     return '' unless $self->tool_name eq 'Bash';
     return $self->tool_input->{command} // '';
+}
+
+# Bash 실행 결과입니다 (PostToolUse). 해시 응답은 stdout과 stderr를 줄바꿈으로 잇고, 문자열 응답은 그대로 씁니다.
+sub bash_stdout {
+    my ($self) = @_;
+    return '' unless $self->tool_name eq 'Bash';
+    my $resp = $self->{in}{tool_response};
+    return join "\n", map { $_ // '' } @$resp{qw(stdout stderr)} if ref $resp eq 'HASH';
+    return (defined $resp && !ref $resp) ? $resp : '';
 }
 
 # AskUserQuestion의 질문 목록입니다.
