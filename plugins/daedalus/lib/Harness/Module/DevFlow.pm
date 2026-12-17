@@ -20,7 +20,7 @@ package Harness::Module::DevFlow;
 #
 # 서브에이전트 개수: 모든 단계에서 상태의 agents 칸에 AgentSlots로 셉니다(읽기 전용 에이전트 포함).
 #   메인 세션의 Agent/Task/SendMessage가 단계에서 막히지 않으면 예약, SubagentStart면 실행 중, SubagentStop이 막히지 않으면 끝.
-#   SendMessage(멈춘 서브에이전트를 다시 깨움)는 구현 단계에서 자리가 없으면 이 모듈이 막습니다.
+#   구현 단계에서는 Agent/Task/SendMessage(멈춘 서브에이전트를 다시 깨움) 모두 자리가 없으면 이 모듈이 check_room으로 막습니다.
 #   상한 기본값은 설정 agent_limit(기본 5)이고, 승인해서 올린 상한은 요구사항이 시작하거나 끝나면 되돌립니다.
 #   단계 객체는 $flow->slots($state)로 읽고, 바꿨으면 $flow->save_slots($state)로 저장 표시를 합니다.
 use strict;
@@ -135,14 +135,14 @@ sub on_pre_tool_use {
         }
         return undef if $self->current($state)->handles_signal($act);    # PostToolUse에서 처리
         return $self->result->block("[dev-flow] `$act` 신호는 지금 단계(" . $self->current($state)->name
-            . ")에서 쓸 수 없습니다. 공통 신호: task, requirement <제목>, deliverable <제목>, cancel. 인터뷰 단계 신호: table, point. 계획 단계 신호: plan <경로>. 구현 단계 신호: unit <단위>, done <단위>, complete.");
+            . ")에서 쓸 수 없습니다. 공통 신호: task, requirement <제목>, deliverable <제목>, cancel. 인터뷰 단계 신호: table, point. 계획 단계 신호: plan <경로>. 구현 단계 신호: unit <단위>, done <단위>, release <단위>, complete, plan <경로>.");
     }
     return $self->result->block("[dev-flow] 신호처럼 보이지만 신호로 처리하지 않고 막았습니다. "
         . "신호는 다른 명령과 함께 쓰지 않습니다. `: dev-flow ...` 한 줄만 따로 실행합니다. "
         . "`;`, `&`, `|`, `<`, `>`, 백틱, `\$(`, 줄바꿈은 따옴표 안에서도 쓸 수 없습니다.") if looks_like_signal($cmd);
     my $phase = $self->current($state);
     return $phase->before_subagent_tool($ctx, $state, $self) if $ctx->is_subagent;
-    if ($ctx->tool_name eq 'SendMessage' && $phase->name eq 'implement') {
+    if ($self->is_agent_tool($ctx) && $phase->name eq 'implement') {
         my $res = $self->check_room($state);
         return $res if $res;
     }
@@ -224,7 +224,7 @@ sub check_room {
     return undef if $slots->has_room;
     my ($n, $limit) = ($slots->active, $slots->limit);
     return $self->result->block("[dev-flow] 동시에 실행 중인 서브에이전트가 상한에 닿아 막았습니다(실행 중 ${n}개, 상한 ${limit}개). "
-        . "SendMessage로 서브에이전트를 다시 깨우는 것도 개수에 들어갑니다. 하나가 끝나기를 기다리거나, 더 띄워야 하면 AskUserQuestion으로 승인받습니다. "
+        . "읽기 전용 에이전트와 SendMessage로 다시 깨우는 서브에이전트도 개수에 들어갑니다. 하나가 끝나기를 기다리거나, 더 띄워야 하면 AskUserQuestion으로 승인받습니다. "
         . 'header "' . AGENT_HEADER . '", 선택지 "' . ($limit + 1) . '개까지 허용 ' . RECOMMEND_MARK . '"과 "' . AGENT_WAIT . '".');
 }
 

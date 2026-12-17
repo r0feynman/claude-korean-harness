@@ -16,17 +16,13 @@ use Harness::DevFlow::MainPolicy;
 use Digest::MD5 qw(md5_hex);
 use Encode qw(encode_utf8);
 
-# 설정에 main_allow가 없을 때 쓰는 기본값입니다. etc/dev-flow.conf의 기본값과 같아야 합니다.
-use constant MAIN_ALLOW => '*.md';
-
 sub name    { 'plan' }
 sub signals { qw(plan) }
 
 sub init {
     my ($self) = @_;
     $self->{planfile} = Harness::DevFlow::PlanFile->new;
-    my $cfg = Harness::DevFlow::Phase::Plan::Defaults->new($self->config, main_allow => MAIN_ALLOW);
-    $self->{policy}   = Harness::DevFlow::MainPolicy->new(config => $cfg, bash => $self->{bash});
+    $self->{policy}   = Harness::DevFlow::MainPolicy->new(config => $self->config, bash => $self->{bash});
 }
 
 sub policy { $_[0]{policy} }
@@ -210,20 +206,11 @@ sub after_question {
     $state->set(plan => { %$plan, approved => 1 });
     $flow->go($state, 'implement');
     my $next = $flow->{phases}{implement};
+    $next->enter($ctx, $state, $flow) if $next && $next->can('enter');    # 예: 계획에서 사라진 단위의 진행 기록 정리
     my $text = "[dev-flow] 사용자가 계획을 승인했습니다. 구현 단계로 넘어갑니다.";
     my $g = $next ? $next->guidance($ctx, $state) : undef;    # 구현 단계가 아직 없으면 붙이지 않습니다.
     $text .= "\n$g" if defined $g && length $g;
     return $r->add_context($text);
-}
-
-1;
-
-# 설정에서 몇 가지 키의 기본값만 바꿔 읽습니다. 설정 파일에 값이 있으면 그 값을 씁니다.
-package Harness::DevFlow::Phase::Plan::Defaults;
-sub new { my ($class, $base, %def) = @_; bless { base => $base, def => \%def }, $class }
-sub get {
-    my ($self, $key, $default) = @_;
-    return $self->{base}->get($key, exists $self->{def}{$key} ? $self->{def}{$key} : $default);
 }
 
 1;

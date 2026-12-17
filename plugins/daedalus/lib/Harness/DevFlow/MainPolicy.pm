@@ -1,6 +1,6 @@
 package Harness::DevFlow::MainPolicy;
 # 메인 세션(오케스트레이터)이 직접 해도 되는 일을 판정합니다. 계획 단계와 구현 단계에서 씁니다.
-#   경로: 설정 main_allow(기본 "docs/ *.md", 공백으로 나눔)에 맞는 경로만 고칠 수 있습니다.
+#   경로: 설정 main_allow(기본 "*.md", 공백으로 나눔)에 맞는 경로만 고칠 수 있습니다. etc/dev-flow.conf의 기본값과 같습니다.
 #         "/"로 끝나는 항목은 상대 경로 앞부분, "*."으로 시작하는 항목은 파일 이름 끝부분, 그 밖은 상대 경로 전체와 비교합니다.
 #         절대 경로는 cwd 아래일 때만 상대 경로로 바꿔 비교합니다. cwd 바깥과 ".."이 들어간 경로는 허용하지 않습니다.
 #   Bash: 명령 전체가 넘겨받은 테스트 명령과 같으면 허용합니다. 아니면 &&, ||, ;, &, |, 줄바꿈으로 조각을 나누고,
@@ -15,11 +15,13 @@ use Harness::Config;
 use Harness::BashIntent;
 
 my %PATH_TOOL = map { $_ => 1 } qw(Write Edit MultiEdit NotebookEdit);
+# 설정에 main_allow가 없을 때 쓰는 기본값입니다. 계획 단계와 구현 단계가 함께 씁니다.
+use constant MAIN_ALLOW => '*.md';
 
 sub new {
     my ($class, %a) = @_;
     my $cfg = $a{config} // Harness::Config->new;
-    my @allow = grep { length } split /\s+/, $cfg->get('main_allow', 'docs/ *.md');
+    my @allow = grep { length } split /\s+/, $cfg->get('main_allow', MAIN_ALLOW);
     return bless { allow => \@allow, bash => $a{bash} // Harness::BashIntent->new }, $class;
 }
 
