@@ -733,7 +733,9 @@ like do { open my $fh, '<:encoding(UTF-8)', "$TestKit::ROOT/etc/dev-flow.conf" o
     my %allow = map { ($_ => 1) } split /\|/, $conf_allow // '';
     ok $allow{$_}, "subagent_bash_allow 기본값에 $_" for 'mkdir', 'npm install', 'composer install',
         'perl -c', 'node --check', 'npx tsc', 'tsc', 'cargo check', 'cargo clippy', 'go vet', 'go build', 'npx eslint', 'eslint',
-        'ruff', 'mypy', 'pytest', 'python -m pytest', 'python3 -m pytest', 'npm test', 'npm run test', 'npm run lint', 'prove';
+        'ruff', 'mypy', 'pytest', 'python -m pytest', 'python3 -m pytest', 'npm test', 'npm run test', 'npm run lint', 'prove',
+        'python -m venv', 'python3 -m venv', 'uv venv',
+        'python -m pip install', 'python3 -m pip install', '.venv/bin/pip install';
     like $conf, qr/검사 명령도 파일을 쓸 수 있으므로\(빌드 결과, 캐시\) 필요하면 줄이세요/, 'conf 주석: 검사 명령도 파일을 쓸 수 있음';
     ok $p->subagent_bash_ok('mkdir -p lib/sub'), '기본 허용: mkdir';
     ok $p->subagent_bash_ok('npm install left-pad && mkdir x'), '허용 조각끼리 && 로 이어도 허용';
@@ -744,6 +746,12 @@ like do { open my $fh, '<:encoding(UTF-8)', "$TestKit::ROOT/etc/dev-flow.conf" o
     ok !$p->subagent_bash_ok('mkdir x; rm -rf y'), '조각 하나라도 허용 밖이면 막음';
     ok !$p->subagent_bash_ok('mkdir $(rm -rf x)'), '명령 치환은 막음';
     ok !$p->subagent_bash_ok('rm -rf tmp'), '허용 목록 밖은 막음';
+    ok $p->subagent_bash_ok('python3 -m venv .venv'), '기본 허용: python3 -m venv';
+    ok $p->subagent_bash_ok('cd app && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt'), 'venv 만들고 .venv/bin/pip install까지 허용';
+    ok $p->subagent_bash_ok('python3 -m pip install -e .'), '기본 허용: python3 -m pip install';
+    ok !$p->subagent_bash_ok('.venv/bin/pip uninstall x'), '.venv/bin/pip는 install만 허용';
+    ok $p->subagent_bash_ok('uv venv'), '기본 허용: uv venv';
+    ok !$p->subagent_bash_ok('python3 -m venvx'), 'venv도 낱말 단위로 비교';
 
     my $dir = tempdir(CLEANUP => 1);
     open my $fh, '>', "$dir/c.conf" or die;

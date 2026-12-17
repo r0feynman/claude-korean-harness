@@ -78,12 +78,12 @@ sub _norm {
 }
 
 # 메인 세션이 쓸 수 있는 git 하위 명령입니다. 작업 트리의 파일 내용을 바꾸는 명령(apply 등)은 없습니다.
-# checkout, restore, reset은 작업 트리를 바꾸지 않는 꼴만 따로 판정합니다(%GIT_ARGS).
+# checkout, restore, reset은 작업 트리를 바꾸지 않는 꼴만, init은 안전한 옵션만 따로 판정합니다(%GIT_ARGS).
 my %GIT_SUB = map { $_ => 1 } qw(
     status log diff show rev-parse ls-files blame describe shortlog reflog
     branch switch add commit push fetch pull merge tag remote
 );
-my %GIT_ARGS = (checkout => \&_git_checkout, restore => \&_git_restore, reset => \&_git_reset);
+my %GIT_ARGS = (checkout => \&_git_checkout, restore => \&_git_restore, reset => \&_git_reset, init => \&_git_init);
 # 원격과 주고받는 하위 명령입니다. 다른 명령을 실행하는 옵션(--upload-pack 등, 앞부분만 써도 git이 받음)을 막습니다.
 my %GIT_REMOTE = map { $_ => 1 } qw(fetch pull push clone ls-remote archive remote submodule);
 my @GIT_EXEC_OPT = qw(upload-pack receive-pack exec);
@@ -267,6 +267,21 @@ sub _git_restore {
 }
 
 # reset은 --soft, --mixed, 옵션 없는 꼴에 커밋 하나까지만 받습니다. 경로 인자와 --hard/--merge/--keep은 막습니다.
+# git init은 -q, -b <이름>, --initial-branch만 받고 폴더는 하나까지입니다.
+# --template은 다른 폴더의 git 훅을 복사해 와서 다음 커밋 때 실행될 수 있으므로 막습니다.
+sub _git_init {
+    my ($dirs, @a) = @_;
+    my @pos;
+    while (@a) {
+        my $x = shift @a;
+        if ($x =~ /^(?:-b|--initial-branch)$/) { shift @a; next }
+        next if $x =~ /^(?:-q|--quiet|--initial-branch=.+)$/;
+        return (0, "git init의 `$x`은 메인 세션에서 쓸 수 없습니다(-q, -b, --initial-branch만 허용).") if $x =~ /^-/;
+        push @pos, $x;
+    }
+    return @pos <= 1 ? (1) : (0, "git init에는 폴더를 하나만 줍니다.");
+}
+
 sub _git_reset {
     my ($dirs, @a) = @_;
     my @pos;
