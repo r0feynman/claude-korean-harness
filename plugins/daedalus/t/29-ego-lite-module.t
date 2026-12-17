@@ -60,10 +60,10 @@ my $INSTALL = '/somewhere/bin/ego-lite-install';
 
 # ---- 키워드 ----
 is prompt(sess(), '오늘 날씨 알려 줘')->{out}, '', '키워드가 없으면 출력 없음';
-for my $p ('ego로 검색해 줘', 'Ego lite 써 줘', 'EGO 브라우저', 'Ego-browser로 열어', '에고로 해 줘') {
+for my $p ('ego로 검색해 줘', 'Ego lite 써 줘', 'EGO 브라우저', 'Ego-browser로 열어', '에고 라이트로 해 줘', '에고라이트') {
     like prompt(sess(), $p)->{out}, qr/\[ego lite\]/, "켜짐: $p";
 }
-for my $p ('lego 사 줘', 'egoist 뜻', 'ego123 계정') {
+for my $p ('lego 사 줘', 'egoist 뜻', 'ego123 계정', '에고 힘들다', '에고이스트', '에고') {
     is prompt(sess(), $p)->{out}, '', "꺼짐: $p";
 }
 
@@ -92,6 +92,28 @@ for my $p ('lego 사 줘', 'egoist 뜻', 'ego123 계정') {
     like $out, qr/<<'JS'/, 'ready: 따옴표 붙은 heredoc 태그';
     like $out, qr/: dev-flow task/, 'ready: dev-flow 안내';
     unlike $out, qr/AskUserQuestion/, 'ready: 설치 질문 없음';
+    unlike $out, qr{/ego-browser}, 'ready(PATH에 있음): 이름만 씀';
+}
+# CLI가 ~/.local/bin에만 있고 PATH에는 없으면 안내에 전체 경로를 씁니다.
+for my $h ("$fake/home-local", "$fake/home sp") {
+    my $cli = "$h/.local/bin/ego-browser";
+    make_path("$h/.local/bin");
+    { open my $fh, '>', $cli or die; print $fh "#!/bin/sh\n"; close $fh; chmod 0755, $cli }
+    my $word = $cli =~ /\s/ ? qq{"$cli"} : $cli;
+    {
+        local %ENV = (%ENV, env_for('missing'), DAEDALUS_EGO_HOME => $h);
+        my $out = prompt(sess(), 'ego로 해 줘')->{out};
+        like $out, qr/브라우저 작업은 ego lite로 합니다/, "~/.local/bin만: ready ($h)";
+        like $out, qr/`\Q$word\E skill`/, "~/.local/bin만: skill 명령은 전체 경로 ($h)";
+        like $out, qr/`\Q$word\E nodejs <<'JS'`/, "~/.local/bin만: nodejs 명령은 전체 경로 ($h)";
+        unlike $out, qr/`ego-browser /, "~/.local/bin만: 이름만 쓴 명령 없음 ($h)";
+    }
+    {
+        local %ENV = (%ENV, env_for('missing'), DAEDALUS_EGO_HOME => $h, DAEDALUS_EGO_PATH => "$fake/bin-empty:$h/.local/bin");
+        my $out = prompt(sess(), 'ego로 해 줘')->{out};
+        like $out, qr/`ego-browser skill`/, "PATH에 ~/.local/bin이 있으면 이름만 씀 ($h)";
+        like $out, qr/`ego-browser nodejs <<'JS'`/, "PATH에 ~/.local/bin이 있으면 nodejs도 이름만 ($h)";
+    }
 }
 {
     local %ENV = (%ENV, env_for('onboarding'));
@@ -132,8 +154,13 @@ for my $p ('lego 사 줘', 'egoist 뜻', 'ego123 계정') {
 
     answer($s, '설치');
     is bash_pre($s, $INSTALL)->{code}, 0, '설치 승인 뒤에는 허용';
-    is bash_pre($s, "sh -c '$INSTALL'")->{code}, 0, '승인 뒤 감싼 설치 명령도 허용';
+    is bash_pre($s, $INSTALL)->{code}, 2, '허용하는 순간 승인이 사라짐(실패나 거절로 PostToolUse가 없어도)';
 
+    answer($s, '설치');
+    is bash_pre($s, "sh -c '$INSTALL'")->{code}, 0, '승인 뒤 감싼 설치 명령도 허용';
+    is bash_pre($s, "sh -c '$INSTALL'")->{code}, 2, '감싼 설치 명령도 승인 한 번에 한 번';
+
+    answer($s, '설치');
     bash_post($s, $INSTALL);
     is bash_pre($s, $INSTALL)->{code}, 2, '설치를 한 번 실행하면 승인이 사라짐';
 

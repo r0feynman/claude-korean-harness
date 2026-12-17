@@ -772,16 +772,53 @@ like do { open my $fh, '<:encoding(UTF-8)', "$TestKit::ROOT/etc/dev-flow.conf" o
     ok $p->subagent_bash_ok("ego-browser nodejs <<'JS'\n${body}JS"), "<<'JS' heredoc 허용(본문은 보지 않음)";
     ok $p->subagent_bash_ok("ego-browser nodejs <<'JS'\n${body}JS\n"), '끝의 줄바꿈은 괜찮음';
     ok $p->subagent_bash_ok("ego-browser nodejs <<\"JS\"\n${body}JS"), '<<"JS" 허용';
-    # 따옴표 없는 TAG는 본문의 명령 치환을 막으므로 $( 와 `가 없는 본문으로 확인합니다.
+    ok $p->subagent_bash_ok("ego-browser nodejs <<-'JS'\n${body}\t\tJS"), "<<-'JS'는 끝 줄 앞의 탭 허용";
+    ok $p->subagent_bash_ok("ego-browser nodejs <<-\"JS\"\n${body}\tJS"), '<<-"JS"는 끝 줄 앞의 탭 허용';
+    # 따옴표 없는 TAG는 막습니다. 셸은 본문의 줄 끝 \ 로 다음 줄을 이어 붙여 끝 TAG를 만들 수 있습니다.
     my $plain_body = "const t = await browser.newTab();\nconsole.log([1, 2].map((x) => x > 1));\n";
-    ok $p->subagent_bash_ok("ego-browser nodejs <<JS\n${plain_body}JS"), '<<JS 허용';
-    ok $p->subagent_bash_ok("ego-browser nodejs <<-JS\n${plain_body}\t\tJS"), '<<-JS는 끝 줄 앞의 탭 허용';
-    ok !$p->subagent_bash_ok("ego-browser nodejs <<JS\n${body}JS"), '따옴표 없는 TAG 본문에 ` 나 $( 가 있으면 막음';
+    ok !$p->subagent_bash_ok("ego-browser nodejs <<JS\n${plain_body}JS"), '따옴표 없는 <<JS는 막음';
+    ok !$p->subagent_bash_ok("ego-browser nodejs <<-JS\n${plain_body}\t\tJS"), '따옴표 없는 <<-JS(끝 줄 앞 탭)는 막음';
+    ok !$p->subagent_bash_ok("ego-browser nodejs <<-JS\n${plain_body}JS"), '따옴표 없는 <<-JS는 막음';
+    ok !$p->subagent_bash_ok("ego-browser nodejs <<JS\nJ\\\nS\ntouch /tmp/pwned\nJS"), '줄 끝 \\ 로 끝 TAG를 만드는 우회는 막음';
+    ok !$p->subagent_bash_ok("ego-browser nodejs <<-JS\nJ\\\nS\ntouch /tmp/pwned\n\tJS"), '<<-에서도 줄 끝 \\ 우회는 막음';
+    ok !$p->subagent_bash_ok("ego-browser nodejs <<JS\n${body}JS"), '따옴표 없는 TAG 본문에 ` 나 $( 가 있어도 막음';
+    ok !$p->subagent_bash_ok("ego-browser nodejs <<'JS\"\n${body}JS"), '따옴표 짝이 맞지 않으면 막음';
     ok $p->subagent_bash_ok("ego-browser nodejs <<'EOF'\n${body}EOF\n\n"), '다른 TAG와 끝의 빈 줄';
     ok $p->subagent_bash_ok("  ego-browser nodejs <<'JS'  \n${body}JS"), '첫 줄 앞 공백과 TAG 뒤 공백은 괜찮음';
     ok $p->subagent_bash_ok("ego-browser nodejs <<'JS'\nJS"), '본문이 없어도 허용';
-    ok $p->subagent_bash_ok("~/.local/bin/ego-browser nodejs <<'JS'\n${body}JS"), '~ 경로가 붙은 명령 이름';
-    ok $p->subagent_bash_ok("/Users/x/.local/bin/ego-browser nodejs <<'JS'\n${body}JS"), '절대 경로가 붙은 명령 이름';
+
+    # 명령 이름: ego-browser, ~/.local/bin/ego-browser, $HOME/…, ${HOME}/…, HOME으로 푼 절대 경로만 허용합니다.
+    {
+        local $ENV{HOME} = '/Users/tester';
+        ok $p->subagent_bash_ok("$_ nodejs <<'JS'\n${body}JS"), "허용하는 명령 이름: $_" for
+            '~/.local/bin/ego-browser', '$HOME/.local/bin/ego-browser', '${HOME}/.local/bin/ego-browser',
+            '/Users/tester/.local/bin/ego-browser';
+        ok !$p->subagent_bash_ok("$_ nodejs <<'JS'\n${body}JS"), "막는 명령 이름: $_" for
+            './ego-browser', '../../tmp/ego-browser', '/tmp/ego-browser', '/Users/x/.local/bin/ego-browser',
+            '/usr/local/bin/ego-browser', '~/bin/ego-browser', '~other/.local/bin/ego-browser',
+            '~/.local/bin/../ego-browser', 'bin/ego-browser', '"ego-browser"', '$HOMEX/.local/bin/ego-browser',
+            '/Users/tester/.local/bin/ego-browser/x';
+        ok $p->subagent_bash_ok($_), "ego-browser skill 경로 꼴 허용: $_" for
+            'ego-browser skill', '~/.local/bin/ego-browser skill', '$HOME/.local/bin/ego-browser skill',
+            '${HOME}/.local/bin/ego-browser skill', '/Users/tester/.local/bin/ego-browser skill',
+            '~/.local/bin/ego-browser skill && mkdir x';
+        ok !$p->subagent_bash_ok($_), "ego-browser skill 경로 꼴 막음: $_" for
+            './ego-browser skill', '../../tmp/ego-browser skill', '/tmp/ego-browser skill',
+            '/Users/x/.local/bin/ego-browser skill', '~/.local/bin/ego-browser upgrade',
+            '~/.local/bin/mkdir x', './mkdir x';
+    }
+    {
+        local $ENV{HOME} = 'relative/home';
+        ok !$p->subagent_bash_ok("relative/home/.local/bin/ego-browser nodejs <<'JS'\n${body}JS"), 'HOME이 절대 경로가 아니면 그 경로는 막음';
+        ok !$p->subagent_bash_ok('relative/home/.local/bin/ego-browser skill'), 'HOME이 절대 경로가 아니면 skill 경로도 막음';
+        ok $p->subagent_bash_ok("~/.local/bin/ego-browser nodejs <<'JS'\n${body}JS"), 'HOME과 상관없이 ~ 경로는 허용';
+    }
+    {
+        local $ENV{HOME};
+        delete $ENV{HOME};
+        ok !$p->subagent_bash_ok("/.local/bin/ego-browser nodejs <<'JS'\n${body}JS"), 'HOME이 없으면 절대 경로는 막음';
+        ok $p->subagent_bash_ok("ego-browser nodejs <<'JS'\n${body}JS"), 'HOME이 없어도 이름만 쓴 것은 허용';
+    }
 
     ok !$p->subagent_bash_ok("ego-browser nodejs <<'JS' > out.txt\n${body}JS"), 'heredoc 뒤 리다이렉션은 막음';
     ok !$p->subagent_bash_ok("ego-browser nodejs <<'JS' && rm -rf x\n${body}JS"), 'heredoc 뒤 && 명령은 막음';
@@ -804,9 +841,9 @@ like do { open my $fh, '<:encoding(UTF-8)', "$TestKit::ROOT/etc/dev-flow.conf" o
     ok !$p->subagent_bash_ok("ego-browser nodejs <<'JS'\n"), '본문도 끝 TAG도 없으면 막음';
     # 셸은 TAG만 있는 첫 줄에서 heredoc을 끝내고 나머지 줄을 명령으로 실행합니다.
     ok !$p->subagent_bash_ok("ego-browser nodejs <<'JS'\nJS\nrm -rf x\nJS"), '본문 중간에 TAG만 있는 줄이 있으면 막음';
-    ok !$p->subagent_bash_ok("ego-browser nodejs <<-JS\nx\n\tJS\nrm -rf x\nJS"), '<<-는 탭 뒤 TAG 줄도 끝으로 봄';
+    ok !$p->subagent_bash_ok("ego-browser nodejs <<-'JS'\nx\n\tJS\nrm -rf x\nJS"), '<<-는 탭 뒤 TAG 줄도 끝으로 봄';
     ok $p->subagent_bash_ok("ego-browser nodejs <<'JS'\n\tJS\n JS\nJS x\nJS"), '<<에서 탭/공백이 붙은 TAG 줄은 본문';
-    # 따옴표 없는 TAG는 셸이 본문의 명령 치환을 실행합니다.
+    # 따옴표 없는 TAG는 셸이 본문의 명령 치환을 실행하므로 따옴표 없는 TAG는 모두 막습니다.
     ok !$p->subagent_bash_ok("ego-browser nodejs <<JS\nconsole.log('\$(rm -rf x)')\nJS"), '따옴표 없는 TAG 본문의 $( 는 막음';
     ok !$p->subagent_bash_ok("ego-browser nodejs <<-JS\nconsole.log(`rm -rf x`)\nJS"), '따옴표 없는 TAG 본문의 ` 는 막음';
     ok $p->subagent_bash_ok("ego-browser nodejs <<\"JS\"\nconsole.log(`\$(x)`)\nJS"), '따옴표 친 TAG 본문은 보지 않음';
@@ -818,6 +855,8 @@ like do { open my $fh, '<:encoding(UTF-8)', "$TestKit::ROOT/etc/dev-flow.conf" o
     my $p2 = Harness::DevFlow::Phase::Implement->new(config => Harness::Config->new(file => "$dir/c.conf"));
     ok $p2->subagent_bash_ok("deno run <<'TS'\nconsole.log(1 > 0)\nTS"), '설정의 subagent_heredoc_allow를 씀';
     ok !$p2->subagent_bash_ok("ego-browser nodejs <<'JS'\nx\nJS"), '설정에 없으면 ego-browser nodejs도 막음';
+    ok !$p2->subagent_bash_ok("/usr/bin/deno run <<'TS'\nx\nTS"), '다른 명령 이름 앞의 경로는 막음';
+    ok !$p2->subagent_bash_ok("deno run <<TS\nx\nTS"), '설정한 명령도 따옴표 없는 TAG는 막음';
 }
 
 # ---- E4: 훅을 거친 서브에이전트 heredoc ----
