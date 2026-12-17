@@ -40,7 +40,7 @@ sub errors_of { my (undef, @e) = $pf->parse(@_); return "@e" }
 # ---- 칸 순서는 자유, 백틱 없는 전체 테스트 줄 ----
 {
     my ($plan, @err) = $pf->parse(plan_text(
-        ['| prove t/x.t | x.pm | - | X | 코드 |', '| 확인 | y.md | X | Y-2 | 설정 |'],
+        ['| prove t/x.t | x.pm, t/x.t | - | X | 코드 |', '| 확인 | y.md | X | Y-2 | 설정 |'],
         head => '| 테스트 | 파일 | 선행 | 단위 | 종류 |',
         full => "전체 테스트: make test\n",
     ));
@@ -72,7 +72,7 @@ like errors_of(plan_text([
     '| C | 문서 | B | c.md | 확인 |',
 ])), qr/순환/, '선행 순환';
 like errors_of(plan_text(['| A | 문서 | A | a.md | 확인 |'])), qr/순환/, '자기 자신을 선행으로 두면 순환';
-like errors_of(plan_text(['| U1 | 코드 | - | a.pm |  |'])), qr/U1.*테스트/, '코드 단위에 테스트 없음';
+like errors_of(plan_text(['| U1 | 코드 | - | a.pm, t/a.t |  |'])), qr/U1.*테스트/, '코드 단위에 테스트 없음';
 like errors_of(plan_text(['| U1 | 코드 | - | - | prove |'])), qr/U1.*파일/, '코드 단위에 파일 없음';
 like errors_of(plan_text(['| U1 | 문서 | - | a.md | 확인 |'], full => undef)), qr/전체 테스트/, '전체 테스트 줄 없음';
 
@@ -88,9 +88,9 @@ like errors_of(plan_text(['| U1 | 문서 | - | a.md | 확인 |'], full => undef)
     like $e, qr/한쪽을 다른 쪽의 선행으로 두어 직렬로 바꿉니다/, '고치는 방법 안내';
 
     my ($plan, @err) = $pf->parse(plan_text([
-        '| U1 | 코드 | - | a.pm | prove t/a.t |',
-        '| U2 | 코드 | U1 | b.pm | prove t/b.t |',
-        '| U3 | 코드 | U2 | a.pm | prove t/a.t |',
+        '| U1 | 코드 | - | a.pm, t/a.t | prove t/a.t |',
+        '| U2 | 코드 | U1 | b.pm, t/b.t | prove t/b.t |',
+        '| U3 | 코드 | U2 | a.pm, t/a.t | prove t/a.t |',
     ]));
     ok !@err, '선행을 따라 이어지면 같은 파일이어도 충돌 아님' or diag "@err";
     is_deeply $pf->waves($plan), [['U1'], ['U2'], ['U3']], '직렬 세 단계';
@@ -102,19 +102,69 @@ like errors_of(plan_text(['| U1 | 문서 | - | a.md | 확인 |'], full => undef)
     ])), qr/A.*B.*a\.pm/, '같은 선행을 둔 형제 단위끼리도 충돌';
 }
 
-# ---- 실제 계획서 ----
+# ---- 코드 단위의 테스트 파일 ----
 {
-    my $path = "$FindBin::RealBin/../../../docs/plans/2026-12-16-orchestrator-tdd.md";
+    my $e = errors_of(plan_text(['| U3 | 코드 | - | lib/A.pm, README.md | prove t/a.t |']));
+    like $e, qr/U3은 코드 단위인데 파일 목록에 테스트 파일이 없습니다/, '코드 단위에 테스트 파일 없음';
+    like $e, qr/테스트 파일\(예: t\/x\.t, tests\/test_x\.py\)을 함께 적습니다/, '테스트 파일 안내';
+
+    for my $f ('t/a.t', 'tests/test_a.py', 'src/a.test.js', 'src/FooTest.java', 'spec/a_spec.rb', 'conftest.py') {
+        my (undef, @err) = $pf->parse(plan_text(["| U1 | 코드 | - | a.pm, $f | prove |"]));
+        ok !@err, "테스트 파일로 인정: $f" or diag "@err";
+    }
+    my (undef, @err) = $pf->parse(plan_text(['| D | 문서 | - | README.md | 확인 |', '| S | 설정 | - | etc/x.conf | 확인 |']));
+    ok !@err, '문서, 설정 단위는 테스트 파일이 없어도 됨' or diag "@err";
+    unlike errors_of(plan_text(['| U1 | 코드 | - | - | prove |'])), qr/테스트 파일이 없습니다/,
+        '파일이 아예 없으면 파일 없음 오류만';
+}
+
+# ---- 기준 폴더 ----
+{
+    my $base = sub {
+        my ($line) = @_;
+        my $text = plan_text(['| U1 | 문서 | - | a.md | 확인 |']);
+        $text =~ s/^(전체 테스트)/$line\n\n$1/m if defined $line;
+        my ($plan, @err) = $pf->parse($text);
+        return @err ? "오류: @err" : $plan->{base};
+    };
+    is $base->(undef), '', '기준 폴더 줄이 없으면 빈 문자열';
+    is $base->('기준 폴더: `plugins/daedalus`'), 'plugins/daedalus', '백틱 있는 기준 폴더';
+    is $base->('기준 폴더: plugins/daedalus'), 'plugins/daedalus', '백틱 없는 기준 폴더';
+    is $base->('기준 폴더: `plugins/daedalus/`'), 'plugins/daedalus', '끝의 / 를 뗌';
+    is $base->('기준 폴더: `./`'), '', './ 는 빈 문자열';
+    is $base->('기준 폴더: `.`'), '', '. 는 빈 문자열';
+    is $base->('기준 폴더: `./plugins/x`'), 'plugins/x', '앞의 ./ 를 뗌';
+    like $base->('기준 폴더: `/abs/path`'), qr{오류: .*기준 폴더 '/abs/path'}, '절대 경로는 오류';
+    like $base->('기준 폴더: `../other`'), qr{오류: .*기준 폴더 '\.\./other'}, '.. 은 오류';
+    like $base->('기준 폴더: `a/../b`'), qr{오류: .*기준 폴더 'a/\.\./b'}, '가운데 .. 도 오류';
+    is $base->('기준 폴더: `a..b`'), 'a..b', '이름 속 .. 은 경로 이동이 아님';
+}
+
+# ---- 실제 계획서 ----
+sub read_plan {
+    my ($name) = @_;
+    my $path = "$FindBin::RealBin/../../../docs/plans/$name";
     open my $fh, '<:encoding(UTF-8)', $path or die "$path: $!";
     my $text = do { local $/; <$fh> };
     close $fh;
-    my ($plan, @err) = $pf->parse($text);
+    return $pf->parse($text);
+}
+{
+    my ($plan, @err) = read_plan('2026-12-16-orchestrator-tdd.md');
     ok !@err, '실제 계획서는 오류 없음' or diag join "\n", @err;
     is scalar @{ $plan->{units} }, 11, '실제 계획서 단위 11개';
     is $plan->{full_test}, 'prove -l t/', '실제 계획서 전체 테스트';
+    is $plan->{base}, '', '실제 계획서 기준 폴더 없음';
     is_deeply $pf->waves($plan),
         [[qw(U1 U2 U3 U4 U5)], ['U6'], ['U7'], ['U8'], ['U9'], ['U10'], ['U11']],
         '실제 계획서 진행 순서';
+}
+{
+    my ($plan, @err) = read_plan('2026-12-16-orchestrator-tdd-review-fixes.md');
+    ok !@err, '수정 계획서는 오류 없음' or diag join "\n", @err;
+    is $plan->{base}, 'plugins/daedalus', '수정 계획서 기준 폴더';
+    is scalar @{ $plan->{units} }, 8, '수정 계획서 단위 8개';
+    is $plan->{full_test}, 'prove -l t/', '수정 계획서 전체 테스트';
 }
 
 done_testing;

@@ -6,6 +6,8 @@ use lib "$FindBin::RealBin/../lib", "$FindBin::RealBin/lib";
 use Test::More;
 use JSON::PP;
 use TestKit;
+use File::Path qw(make_path);
+use Harness::DevFlow::Protocol qw(parse_signal looks_like_signal CANCEL_HEADER CANCEL_KEEP CANCEL_STOP);
 
 binmode Test::More->builder->$_, ':encoding(UTF-8)' for qw(output failure_output todo_output);
 local $ENV{CLAUDE_HARNESS_DISABLE} = 'AskDecision';    # 이 파일은 DevFlow만 검사합니다.
@@ -89,7 +91,9 @@ is phase(), 'confirm', 'requirement 신호로 흐름 시작';
 like run_hook($home, 'UserPromptSubmit', { prompt_id => 'p6' })->{out}, qr/요구사항: 결제 기능/, '제목을 안내에 표시';
 run_hook($home, 'PreToolUse', { tool_name => 'Bash', tool_input => { command => ': dev-flow cancel' }, prompt_id => 'p6' });
 is phase(), 'idle', 'cancel 신호로 흐름 종료';
-is run_hook($home, 'PreToolUse', { %$write, prompt_id => 'p6' })->{code}, 0, 'cancel한 요청에서는 수정 가능';
+is run_hook($home, 'PreToolUse', { %$write, prompt_id => 'p6' })->{code}, 2, 'cancel한 요청도 수정 전에 다시 분류해야 함';
+is run_hook($home, 'PreToolUse', { tool_name => 'Bash', tool_input => { command => ': dev-flow task' }, prompt_id => 'p6' })->{code}, 0, 'cancel 뒤 task로 다시 분류';
+is run_hook($home, 'PreToolUse', { %$write, prompt_id => 'p6' })->{code}, 0, '다시 분류하면 수정 가능';
 is run_hook($home, 'PreToolUse', { tool_name => 'Bash', tool_input => { command => ': dev-flow oops' } })->{code}, 2, '알 수 없는 신호는 알려 줌';
 
 
@@ -188,6 +192,120 @@ is phase(), 'interview', '결과물 요청 뒤 새 요구사항은 다시 인터
         ok(Harness::DevFlow::Phase->can($m), "Phase 기본 메서드 $m 있음");
         is scalar(Harness::DevFlow::Phase::Idle->new->$m(undef, undef, undef)), undef, "Phase 기본 $m 은 undef" if Harness::DevFlow::Phase->can($m);
     }
+}
+
+# ---- 신호 뒤에 다른 명령을 붙이면 막음 ----
+my $sig_home = new_home();
+my $sig_file = "$sig_home/.claude/harness/state/test-session.json";
+sub seed_at {
+    my ($h, %dev) = @_;
+    make_path("$h/.claude/harness/state");
+    open my $fh, '>:raw', "$h/.claude/harness/state/test-session.json" or die;
+    print $fh JSON::PP->new->utf8->encode({ DevFlow => { title => '알림', kind => 'requirement', phase_since => time, %dev } });
+    close $fh;
+}
+sub state_at { open my $fh, '<:raw', "$_[0]/.claude/harness/state/test-session.json" or die; local $/; JSON::PP->new->utf8->decode(<$fh>)->{DevFlow} }
+sub mini_plan {
+    return { path => '/work/docs/plans/p.md', full_test => 'prove -l t/', approved => $_[0] // 1,
+        units => [ { id => 'U1', kind => '코드', deps => [], files => ['lib/A.pm', 't/a.t'], test => 'prove -l t/a.t' } ] };
+}
+my $sig_bash = sub { my ($cmd, %o) = @_; run_hook($sig_home, 'PreToolUse', { tool_name => 'Bash', tool_input => { command => $cmd }, prompt_id => 'c1', %o }) };
+{
+    my @chained = (
+        ': dev-flow done U1; sed -i s/a/b/ lib/A.pm',
+        ': dev-flow task && rm -rf lib',
+        ': dev-flow task & rm -rf lib',
+        ': dev-flow task | tee lib/A.pm',
+        ': dev-flow task > lib/A.pm',
+        ': dev-flow task < lib/A.pm',
+        ': dev-flow task `rm lib/A.pm`',
+        ': dev-flow task $(rm lib/A.pm)',
+        ": dev-flow task\nrm lib/A.pm",
+        ': dev-flow point "x; y" 영향=1',
+    );
+    for my $cmd (@chained) {
+        ok looks_like_signal($cmd), "신호처럼 시작함: $cmd";
+        is_deeply [ parse_signal($cmd) ], [], "다른 명령이 붙으면 신호로 읽지 않음: $cmd";
+        my $r = $sig_bash->($cmd);
+        is $r->{code}, 2, "신호 뒤에 붙인 명령은 막음: $cmd";
+        like $r->{err}, qr/신호는 다른 명령과 함께 쓰지 않습니다/, "막는 이유: $cmd";
+    }
+    seed_at($sig_home, phase => 'implement', plan => mini_plan());
+    my $r = $sig_bash->(': dev-flow done U1; sed -i s/a/b/ lib/A.pm', agent_id => 'a1', agent_type => 'general-purpose');
+    is $r->{code}, 2, '서브에이전트가 신호 뒤에 붙인 명령도 막음';
+    like $r->{err}, qr/: dev-flow \.\.\.` 한 줄만 따로/, '한 줄만 따로 실행하라고 안내';
+    seed_at($sig_home, phase => 'idle');
+    $sig_bash->(': dev-flow requirement 결제; rm -rf lib');
+    is state_at($sig_home)->{phase}, 'idle', '막힌 신호로는 흐름이 시작되지 않음';
+
+    ok !looks_like_signal('git status'), '신호가 아닌 명령';
+    ok !looks_like_signal('echo ": dev-flow task"'), '중간에 신호 글자가 있어도 신호처럼 시작하지 않음';
+    is_deeply [ parse_signal(': dev-flow point "지점" 영향=2 가정="a, b (c)"') ], ['point', '"지점" 영향=2 가정="a, b (c)"'], '따옴표 인자 신호는 그대로 읽음';
+    is_deeply [ parse_signal(": dev-flow task\n") ], ['task', ''], '끝의 줄바꿈만 있으면 신호';
+    seed_at($sig_home, phase => 'interview');
+    is $sig_bash->(': dev-flow point "지점" 영향=2 불확실성=1 가정="a, b (c)"')->{code}, 0, '따옴표 인자 신호는 통과';
+}
+
+# ---- cancel: plan, implement 단계는 사용자 승인 뒤에만 ----
+{
+    is CANCEL_HEADER, '흐름 취소', '취소 질문 제목';
+    is CANCEL_KEEP, '계속하기', '계속 선택지';
+    is CANCEL_STOP, '그만두기', '그만두기 선택지';
+    my @ask = [CANCEL_HEADER, '구현을 그만둘까요?', [['계속하기 (추천)', '하던 일을 이어 갑니다.'], ['그만두기', '흐름을 끝냅니다.']]];
+    my $answer = sub { my ($label, $pid) = @_; run_hook($sig_home, 'PostToolUse', { %{ answered_input({ $ask[0][1] => $label }, @ask) }, prompt_id => $pid }) };
+    my $write_at = sub { run_hook($sig_home, 'PreToolUse', { %$write, prompt_id => $_[0] })->{code} };
+    for my $ph ('plan', 'implement') {
+        seed_at($sig_home, phase => $ph, plan => mini_plan($ph eq 'implement' ? 1 : 0), work => { U1 => { status => 'active' } }, agents => { limit => 7 });
+        my $r = $sig_bash->(': dev-flow cancel', prompt_id => "c-$ph");
+        is $r->{code}, 2, "$ph 단계의 cancel은 바로 처리하지 않고 막음";
+        like $r->{err}, qr/사용자 승인이 필요합니다/, "$ph: 승인이 필요하다고 알림";
+        like $r->{err}, qr/header "흐름 취소"/, "$ph: 질문 제목 안내";
+        like $r->{err}, qr/"계속하기 \(추천\)"과 "그만두기"/, "$ph: 선택지 안내";
+        is state_at($sig_home)->{phase}, $ph, "$ph: 단계는 그대로";
+        is run_hook($sig_home, 'PreToolUse', { %{ ask_input(@ask) }, prompt_id => "c-$ph" })->{code}, 0, "$ph: 취소 질문은 통과";
+        $answer->('계속하기 (추천)', "c-$ph");
+        is state_at($sig_home)->{phase}, $ph, "$ph: 계속하기면 그대로";
+        ok exists state_at($sig_home)->{plan}, "$ph: 계속하기면 계획도 그대로";
+        $r = $answer->('그만두기', "c-$ph");
+        my $st = state_at($sig_home);
+        is $st->{phase}, 'idle', "$ph: 그만두기면 흐름을 끝냄";
+        ok !exists $st->{$_}, "$ph: 그만두면 $_ 지움" for qw(plan work title);
+        is $st->{agents}{limit}, undef, "$ph: 그만두면 상한을 되돌림";
+        like $r->{json}{hookSpecificOutput}{additionalContext}, qr/흐름을 끝냈습니다/, "$ph: 끝냈다고 알림";
+        is $write_at->("c-$ph"), 2, "$ph: 그만둔 요청에서도 수정 전에 다시 분류해야 함";
+    }
+    for my $ph ('idle', 'confirm', 'interview') {
+        seed_at($sig_home, phase => $ph);
+        is $sig_bash->(': dev-flow cancel', prompt_id => "c-$ph")->{code}, 0, "$ph 단계의 cancel은 바로 처리";
+        is state_at($sig_home)->{phase}, 'idle', "$ph: cancel로 대기 단계";
+        ok !exists state_at($sig_home)->{title}, "$ph: cancel로 제목을 지움";
+        is $write_at->("c-$ph"), 2, "$ph: cancel한 요청에서도 수정 전에 다시 분류해야 함";
+    }
+}
+
+# ---- SendMessage: Agent처럼 개수를 셈 ----
+{
+    my $send = sub { run_hook($sig_home, 'PreToolUse', { tool_name => 'SendMessage', tool_input => { to => 'a1', message => '이어서 해 주세요' }, prompt_id => 'c9' }) };
+    my %full = (running => { map { ("a$_" => time) } 1 .. 5 });
+    seed_at($sig_home, phase => 'implement', plan => mini_plan(), agents => { %full });
+    my $r = $send->();
+    is $r->{code}, 2, '구현 단계에서 자리가 없으면 SendMessage를 막음';
+    like $r->{err}, qr/상한에 닿아 막았습니다\(실행 중 5개, 상한 5개\)/, '막는 이유: 상한';
+    like $r->{err}, qr/header "에이전트 추가"/, '상한을 올리는 방법 안내';
+    is scalar @{ state_at($sig_home)->{agents}{pending} // [] }, 0, '막히면 예약하지 않음';
+
+    seed_at($sig_home, phase => 'implement', plan => mini_plan(), agents => { running => { a1 => time } });
+    is $send->()->{code}, 0, '구현 단계에서 자리가 있으면 SendMessage 통과';
+    is scalar @{ state_at($sig_home)->{agents}{pending} // [] }, 1, '통과하면 자리를 예약';
+
+    seed_at($sig_home, phase => 'idle', agents => { %full });
+    is $send->()->{code}, 0, '구현 단계가 아니면 자리가 없어도 SendMessage 통과';
+    is scalar @{ state_at($sig_home)->{agents}{pending} // [] }, 1, '다른 단계에서도 통과하면 예약';
+
+    my $hj = do { open my $fh, '<:raw', "$TestKit::ROOT/hooks/hooks.json" or die $!; local $/; <$fh> };
+    my $hooks = eval { JSON::PP->new->utf8->decode($hj) };
+    ok $hooks, 'hooks.json은 올바른 JSON';
+    like $hooks->{hooks}{PreToolUse}[0]{matcher}, qr/(?:^|\|)SendMessage(?:\||$)/, 'PreToolUse matcher에 SendMessage';
 }
 
 done_testing;

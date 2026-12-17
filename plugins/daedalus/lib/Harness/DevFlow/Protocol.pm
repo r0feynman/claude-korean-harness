@@ -9,8 +9,8 @@ use Exporter 'import';
 our @EXPORT_OK = qw(
     CONFIRM_HEADER CONFIRM_YES CONFIRM_NO END_HEADER END_YES END_MORE END_FORCE
     ASSUME_HEADER ASSUME_YES ASSUME_NO RECOMMEND_MARK PLAN_HEADER PLAN_YES PLAN_NO
-    AGENT_HEADER AGENT_WAIT
-    parse_signal is_mutating_tool
+    AGENT_HEADER AGENT_WAIT CANCEL_HEADER CANCEL_KEEP CANCEL_STOP
+    parse_signal looks_like_signal is_mutating_tool
 );
 our %EXPORT_TAGS = (all => \@EXPORT_OK);
 
@@ -31,6 +31,9 @@ use constant {
     PLAN_NO        => '고칠 부분 있어요',
     AGENT_HEADER   => '에이전트 추가',
     AGENT_WAIT     => '기다리기',
+    CANCEL_HEADER  => '흐름 취소',
+    CANCEL_KEEP    => '계속하기',
+    CANCEL_STOP    => '그만두기',
 };
 
 # 상태를 바꾸지 않는 도구는 막지 않습니다. 여기 있는 도구와, 읽기 전용이 아닌 Bash만 "바꾸는 도구"입니다.
@@ -49,11 +52,26 @@ sub is_mutating_tool {
     return 0;
 }
 
+# 명령이 신호처럼 `: dev-flow`로 시작하는지 봅니다. 다른 명령이 붙었는지는 보지 않습니다.
+sub looks_like_signal {
+    my ($cmd) = @_;
+    return defined $cmd && $cmd =~ /^\s*:\s+dev-flow\b/ ? 1 : 0;
+}
+
+# 신호 뒤나 안에 다른 명령을 붙일 수 있는 글자: ; & | < > 백틱 $( 줄바꿈. 따옴표 안이어도 단순하게 막습니다.
+sub _has_shell_syntax {
+    my ($cmd) = @_;
+    (my $body = $cmd) =~ s/^\s+|\s+\z//g;    # 앞뒤의 공백과 줄바꿈은 무시합니다.
+    return $body =~ /[;&|<>`\n\r]|\$\(/ ? 1 : 0;
+}
+
 # 신호 명령: Bash로 `: dev-flow <동작> [인자]`를 실행합니다. `:`는 아무 일도 하지 않는 셸 명령이라 안전합니다.
+# 명령 전체가 신호 한 줄일 때만 신호로 읽습니다. 다른 명령이 붙어 있으면 빈 목록입니다.
 # 돌려주는 값: (동작, 인자) 또는 빈 목록
 sub parse_signal {
     my ($cmd) = @_;
-    return () unless defined $cmd && $cmd =~ /^\s*:\s+dev-flow\s+([a-z]+)\b\s*(.*?)\s*$/s;
+    return () unless looks_like_signal($cmd) && !_has_shell_syntax($cmd);
+    return () unless $cmd =~ /^\s*:\s+dev-flow\s+([a-z]+)\b\s*(.*?)\s*$/s;
     my ($act, $arg) = ($1, $2);
     $arg =~ s/^(['"])([^'"]*)\1$/$2/s;    # 인자 전체를 감싼 따옴표만 벗깁니다.
     return ($act, $arg);

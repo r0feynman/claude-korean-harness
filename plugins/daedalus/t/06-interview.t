@@ -81,7 +81,9 @@ is run_hook($home, 'PreToolUse', { tool_name => 'Write', tool_input => { file_pa
 like run_hook($home, 'PreToolUse', bash(': dev-flow table 목표=명확', 'p3'))->{err}, qr/지금 단계\(plan\)에서 쓸 수 없습니다/, '계획 단계에서 table 신호는 막음';
 
 # ---- 대기 단계에서 인터뷰 신호는 막음 ----
-run_hook($home, 'PreToolUse', bash(': dev-flow cancel', 'p3'));
+is run_hook($home, 'PreToolUse', bash(': dev-flow cancel', 'p3'))->{code}, 2, '계획 단계의 cancel은 승인을 받으라고 막음';
+my @cancel = ['흐름 취소', '계획을 그만둘까요?', [['계속하기 (추천)', '이어 갑니다.'], ['그만두기', '흐름을 끝냅니다.']]];
+run_hook($home, 'PostToolUse', { %{ answered_input({ $cancel[0][1] => '그만두기' }, @cancel) }, prompt_id => 'p3' });
 is state()->{phase}, 'idle', 'cancel 뒤 대기 단계';
 like run_hook($home, 'PreToolUse', bash(': dev-flow table 목표=명확', 'p4'))->{err}, qr/지금 단계\(idle\)에서 쓸 수 없습니다/, '대기 단계에서 table 신호는 막음';
 is post(': dev-flow point "x" 영향=3 불확실성=3'), '', '대기 단계의 PostToolUse에서는 아무 일도 하지 않음';

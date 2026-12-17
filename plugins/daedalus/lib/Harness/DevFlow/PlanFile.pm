@@ -2,13 +2,17 @@ package Harness::DevFlow::PlanFile;
 # 구현 계획서(마크다운)를 읽고 검사합니다.
 # 머리 칸에 단위, 종류, 선행, 파일, 테스트가 있는 첫 표를 단위 목록으로 읽고,
 # "전체 테스트: `명령`" 줄을 전체 테스트 명령으로 읽습니다.
+# "기준 폴더: `경로`" 줄이 있으면 계획의 파일 경로와 테스트 명령의 기준 폴더로 읽습니다.
+# 코드 단위는 파일 목록에 테스트 파일(TddUnit 기준)이 하나 이상 있어야 합니다.
 # 선행 관계로 이어지지 않는 단위끼리 같은 파일을 고치면 병렬 충돌로 봅니다.
 use strict;
 use warnings;
 use utf8;
+use Harness::DevFlow::TddUnit;
 
 my %COLUMN = (단위 => 'id', 종류 => 'kind', 선행 => 'deps', 파일 => 'files', 테스트 => 'test');
 my %KIND   = map { $_ => 1 } qw(코드 문서 설정);
+my $TDD    = Harness::DevFlow::TddUnit->new(data => {});
 
 sub new { my ($class) = @_; bless {}, $class }
 
@@ -19,6 +23,8 @@ sub parse {
     my @err;
 
     my $full = _full_test(\@lines);
+    my ($base, $base_err) = _base(\@lines);
+    push @err, $base_err if $base_err;
     my $units = _units(\@lines);
     if (!$units) {
         push @err, '계획 표가 없습니다. 머리 칸에 단위, 종류, 선행, 파일, 테스트가 있는 표를 적어 주세요';
@@ -30,7 +36,7 @@ sub parse {
     push @err, '전체 테스트 줄이 없습니다. "전체 테스트: `명령`" 줄을 적어 주세요'
         unless defined $full && length $full;
     return (undef, @err) if @err;
-    return ({ units => $units, full_test => $full });
+    return ({ units => $units, full_test => $full, base => $base });
 }
 
 # 돌려주는 값: 선행 깊이별 단위 이름 목록의 목록. 목록 안은 표 순서를 따릅니다.
@@ -78,12 +84,29 @@ sub _cells {
     return map { _strip($_) } split /\|/, $line, -1;
 }
 
-sub _full_test {
-    my ($lines) = @_;
+sub _line_value {
+    my ($lines, $label) = @_;
     for (@$lines) {
-        return _strip($1) if /^\s*전체\s*테스트\s*:\s*(.*)$/;
+        return _strip($1) if /^\s*$label\s*:\s*(.*)$/;
     }
     return undef;
+}
+
+sub _full_test { _line_value($_[0], qr/전체\s*테스트/) }
+
+# 돌려주는 값: (기준 폴더, 오류). 줄이 없으면 빈 문자열입니다.
+# 앞의 ./ 와 끝의 / 를 떼고, . 은 빈 문자열로 봅니다.
+sub _base {
+    my ($lines) = @_;
+    my $v = _line_value($lines, qr/기준\s*폴더/) // '';
+    return ('', "기준 폴더 '${v}'는 절대 경로입니다. 저장소 안의 상대 경로(예: plugins/daedalus)로 적습니다")
+        if $v =~ m{^/};
+    return ('', "기준 폴더 '${v}'에 ..이 들어 있습니다. 저장소 안의 상대 경로로 적습니다")
+        if $v =~ m{(?:^|/)\.\.(?:/|$)};
+    $v =~ s{^(?:\./)+}{};
+    $v =~ s{/+$}{};
+    $v = '' if $v eq '.';
+    return ($v);
 }
 
 # 계획 표를 찾아 단위 목록을 돌려줍니다. 표가 없으면 undef입니다.
@@ -129,7 +152,12 @@ sub _check_units {
         push @err, "$id: 종류 '$u->{kind}'은 코드, 문서, 설정 중 하나여야 합니다" unless $KIND{ $u->{kind} };
         if ($u->{kind} eq '코드') {
             push @err, "$id: 코드 단위에 테스트 명령이 없습니다" unless length $u->{test};
-            push @err, "$id: 코드 단위에 파일이 없습니다" unless @{ $u->{files} };
+            if (!@{ $u->{files} }) {
+                push @err, "$id: 코드 단위에 파일이 없습니다";
+            } elsif (!grep { $TDD->is_test_file($_) } @{ $u->{files} }) {
+                push @err, "${id}은 코드 단위인데 파일 목록에 테스트 파일이 없습니다. "
+                    . '테스트 파일(예: t/x.t, tests/test_x.py)을 함께 적습니다';
+            }
         }
     }
     my %unit = map { $_->{id} => $_ } @$units;

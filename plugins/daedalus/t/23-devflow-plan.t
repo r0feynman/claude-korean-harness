@@ -12,7 +12,10 @@ use Harness::Config;
 use Harness::BashIntent;
 use Harness::Context;
 use Harness::DevFlow::MainPolicy;
-use Harness::DevFlow::Protocol qw(PLAN_HEADER PLAN_YES PLAN_NO);
+use Harness::DevFlow::Protocol qw(PLAN_HEADER PLAN_YES PLAN_NO CANCEL_HEADER);
+use Harness::DevFlow::Phase::Plan;
+use Digest::MD5 qw(md5_hex);
+use Encode qw(decode_utf8);
 
 binmode Test::More->builder->$_, ':encoding(UTF-8)' for qw(output failure_output todo_output);
 local $ENV{CLAUDE_HARNESS_DISABLE} = 'AskDecision';
@@ -87,7 +90,42 @@ is_deeply [ $policy->check($ctx->({ tool_name => 'Read', tool_input => { file_pa
 
 # ---- 설정 파일에 main_allow가 있음 ----
 like do { open my $fh, '<:encoding(UTF-8)', "$TestKit::ROOT/etc/dev-flow.conf" or die; local $/; <$fh> },
-    qr/^main_allow\s*=\s*docs\/ \*\.md$/m, 'dev-flow.conf에 main_allow 기본값';
+    qr/^main_allow\s*=\s*\*\.md$/m, 'dev-flow.conf에 main_allow 기본값은 *.md';
+
+# ---- Plan 단계 객체: 기본값, mkdir, 승인 답 ----
+{
+    my $phase = Harness::DevFlow::Phase::Plan->new(config => Harness::Config->new);
+    is_deeply [ $phase->policy->allow_list ], ['*.md'], '설정이 없으면 계획 단계의 main_allow 기본값은 *.md';
+    ok !$phase->policy->path_allowed($cwd, 'docs/notes.txt'), '기본값에서는 docs/ 아래 코드가 아닌 파일도 막음';
+    ok $phase->mkdir_allowed($cwd, 'mkdir -p docs/plans'), 'mkdir -p docs/plans 허용';
+    ok $phase->mkdir_allowed($cwd, 'mkdir -p docs'), 'mkdir -p docs 허용';
+    ok $phase->mkdir_allowed($cwd, '  mkdir -p ./docs/plans/ '), './와 끝의 /는 무시';
+    ok $phase->mkdir_allowed($cwd, "mkdir -p $cwd/docs/plans"), 'cwd 아래 절대 경로 허용';
+    ok $phase->mkdir_allowed($cwd, 'mkdir -p docs/plans docs/notes'), '대상이 모두 docs/ 아래면 허용';
+    ok !$phase->mkdir_allowed($cwd, 'mkdir -p lib'), 'docs 밖 폴더는 막음';
+    ok !$phase->mkdir_allowed($cwd, 'mkdir -p docs/plans lib'), '대상 하나라도 docs 밖이면 막음';
+    ok !$phase->mkdir_allowed($cwd, 'mkdir -p docs/../lib'), '..이 들어간 대상은 막음';
+    ok !$phase->mkdir_allowed($cwd, 'mkdir -p /other/docs'), 'cwd 바깥 절대 경로는 막음';
+    ok !$phase->mkdir_allowed($cwd, 'mkdir -p docsx'), 'docs로 시작하는 다른 폴더는 막음';
+    ok !$phase->mkdir_allowed($cwd, 'mkdir docs/plans'), '-p 없는 mkdir은 판정하지 않음';
+    ok !$phase->mkdir_allowed($cwd, 'mkdir -p docs/plans && rm -rf lib'), '다른 명령이 붙으면 막음';
+    ok !$phase->mkdir_allowed($cwd, 'mkdir -p "docs/plans"; rm x'), '따옴표와 ;가 있으면 막음';
+    ok !$phase->mkdir_allowed($cwd, 'mkdir -p -m 777 docs/plans'), '다른 옵션은 막음';
+    ok !$phase->mkdir_allowed($cwd, 'mkdir -p'), '대상이 없으면 막음';
+
+    my $dir = tempdir(CLEANUP => 1);
+    open my $fh, '>', "$dir/c.conf" or die;
+    print $fh "main_allow = notes/ spec/plan.md *.md\n";
+    close $fh;
+    my $p2 = Harness::DevFlow::Phase::Plan->new(config => Harness::Config->new(file => "$dir/c.conf"));
+    is_deeply [ $p2->policy->allow_list ], ['notes/', 'spec/plan.md', '*.md'], '설정 파일의 main_allow를 씀';
+    ok $p2->mkdir_allowed($cwd, 'mkdir -p notes/a'), '/로 끝나는 항목의 폴더 아래 허용';
+    ok $p2->mkdir_allowed($cwd, 'mkdir -p spec'), '전체 경로 항목의 폴더 부분 허용';
+    ok !$p2->mkdir_allowed($cwd, 'mkdir -p spec/x'), '전체 경로 항목의 폴더 아래 다른 폴더는 막음';
+
+    ok $phase->is_approval($_), "승인 답: '$_'" for ('승인', '승인 (추천)', '  승인 (추천) ');
+    ok !$phase->is_approval($_), "승인이 아닌 답: '$_'" for ('승인 전에 U3을 나눠 주세요', '승인합니다', '고칠 부분 있어요', '', '승인(추천)');
+}
 
 # ---- 훅: 인터뷰 종료 → plan 단계 ----
 our $home = new_home();
@@ -138,6 +176,20 @@ is pre({ tool_name => 'Bash', tool_input => { command => 'ls' } })->{code}, 0, '
 is pre({ tool_name => 'Bash', tool_input => { command => 'rm -rf lib' } })->{code}, 2, '바꾸는 Bash는 막음';
 is pre({ tool_name => 'Read', tool_input => { file_path => 'lib/Foo.pm' } })->{code}, 0, '읽기 도구는 통과';
 is pre({ tool_name => 'Bash', tool_input => { command => ': dev-flow plan docs/plans/x.md' } })->{code}, 0, 'plan 신호는 PreToolUse 통과';
+is pre({ tool_name => 'Bash', tool_input => { command => 'mkdir -p docs/plans' } })->{code}, 0, '계획서 폴더 만들기(mkdir -p docs/plans)는 통과';
+is pre({ tool_name => 'Bash', tool_input => { command => 'mkdir -p lib' } })->{code}, 2, '다른 폴더 만들기는 막음';
+is pre({ tool_name => 'Write', tool_input => { file_path => "$work/docs/notes.txt" } })->{code}, 2, 'docs/ 아래라도 .md가 아니면 막음(기본값 *.md)';
+
+# 계획 단계의 서브에이전트도 메인 세션과 같은 기준
+sub sub_pre { pre({ agent_id => 'a1', agent_type => 'general-purpose', %{ $_[0] } }) }
+$r = sub_pre({ tool_name => 'Write', tool_input => { file_path => "$work/lib/Foo.pm" } });
+is $r->{code}, 2, '서브에이전트의 코드 파일 쓰기도 막음';
+like $r->{err}, qr/계획 단계/, '서브에이전트에게도 계획 단계라서 막았다고 알림';
+is sub_pre({ tool_name => 'Edit', tool_input => { file_path => 'lib/Foo.pm' } })->{code}, 2, '서브에이전트의 코드 Edit도 막음';
+is sub_pre({ tool_name => 'Bash', tool_input => { command => 'rm -rf lib' } })->{code}, 2, '서브에이전트의 바꾸는 Bash도 막음';
+is sub_pre({ tool_name => 'Write', tool_input => { file_path => 'docs/plans/x.md' } })->{code}, 0, '서브에이전트의 계획서 쓰기는 통과';
+is sub_pre({ tool_name => 'Read', tool_input => { file_path => 'lib/Foo.pm' } })->{code}, 0, '서브에이전트의 읽기 도구는 통과';
+is sub_pre({ tool_name => 'Bash', tool_input => { command => 'ls lib' } })->{code}, 0, '서브에이전트의 읽기 전용 Bash는 통과';
 like pre({ tool_name => 'Bash', tool_input => { command => ': dev-flow table 목표=명확' } })->{err}, qr/지금 단계\(plan\)/, 'plan 단계에서 인터뷰 신호는 막음';
 
 # ---- plan 신호 ----
@@ -173,7 +225,7 @@ write_plan('good.md', <<'EOF');
 |---|---|---|---|---|
 | U1 | 코드 | - | lib/A.pm, t/a.t | prove -l t/a.t |
 | U2 | 코드 | - | lib/B.pm, t/b.t | prove -l t/b.t |
-| U3 | 코드 | U1, U2 | lib/A.pm, lib/B.pm | prove -l t/a.t t/b.t |
+| U3 | 코드 | U1, U2 | lib/A.pm, lib/B.pm, t/c.t | prove -l t/c.t |
 | U4 | 문서 | U3 | README.md | 읽어서 확인 |
 EOF
 $msg = post(': dev-flow plan docs/plans/good.md');
@@ -187,12 +239,40 @@ is $plan->{path}, "$work/docs/plans/good.md", '경로는 cwd 기준으로 바꿔
 is $plan->{full_test}, 'prove -l t/', '전체 테스트 명령 저장';
 is scalar @{ $plan->{units} }, 4, '단위 저장';
 is $plan->{approved}, 0, '아직 승인 안 됨';
+my $good_raw = do { open my $fh, '<:raw', "$work/docs/plans/good.md" or die; local $/; <$fh> };
+is $plan->{md5}, md5_hex($good_raw), '검사한 계획서 내용의 MD5를 저장';
 is post(": dev-flow plan $work/docs/plans/good.md") =~ /검사를 통과/ ? 1 : 0, 1, '절대 경로도 받음';
 
+# 검사에 실패하면 저장된 계획을 지움
+like post(': dev-flow plan docs/plans/bad.md'), qr/고칠 점/, '통과한 뒤 오류 계획을 보내면 오류를 알림';
+ok !exists state()->{plan}, '검사에 실패하면 저장된 계획을 지움';
+like post(': dev-flow plan docs/plans/good.md'), qr/검사를 통과/, '다시 통과';
+like post(': dev-flow plan docs/plans/none.md'), qr/읽지 못했습니다/, '없는 파일을 보내면 알림';
+ok !exists state()->{plan}, '읽지 못해도 저장된 계획을 지움';
+
 # 고칠 부분이 있으면 다시 plan 신호
+post(': dev-flow plan docs/plans/good.md');
 $r = run_hook($home, 'PostToolUse', answered_input({ $approve[0][1] => '고칠 부분 있어요' }, @approve));
 like ctx_of($r), qr/다시.*plan/s, '고칠 부분이 있으면 고쳐서 다시 plan 신호를 보내라고 안내';
 is state()->{phase}, 'plan', '여전히 plan 단계';
+ok !exists state()->{plan}, '승인이 아닌 답을 받으면 저장된 계획을 지움';
+
+# "승인"으로 시작하기만 하는 답은 승인이 아님
+post(': dev-flow plan docs/plans/good.md');
+$r = run_hook($home, 'PostToolUse', answered_input({ $approve[0][1] => '승인 전에 U3을 나눠 주세요' }, @approve));
+is state()->{phase}, 'plan', '"승인 전에 ..." 답은 승인이 아님';
+ok !exists state()->{plan}, '"승인 전에 ..." 답도 저장된 계획을 지움';
+like ctx_of($r), qr/승인 전에 U3을 나눠 주세요/, '받은 답을 안내에 적음';
+
+# 검사 뒤에 계획서가 바뀌면 승인하지 않음
+post(': dev-flow plan docs/plans/good.md');
+write_plan('good.md', decode_utf8($good_raw) =~ s/U4 \| 문서/U4 | 설정/r);
+$r = run_hook($home, 'PostToolUse', answered_input({ $approve[0][1] => '승인 (추천)' }, @approve));
+like ctx_of($r), qr/계획서가 검사 뒤에 바뀌었습니다/, '검사 뒤에 바뀐 계획서는 승인하지 않음';
+like ctx_of($r), qr/: dev-flow plan /, '다시 검사받으라고 안내';
+is state()->{phase}, 'plan', '바뀐 계획서면 plan 단계 유지';
+ok !state()->{plan}{approved}, '바뀐 계획서면 승인 기록 없음';
+like post(': dev-flow plan docs/plans/good.md'), qr/검사를 통과/, '바뀐 계획서를 다시 검사';
 
 # 승인하면 implement로
 $r = run_hook($home, 'PostToolUse', answered_input({ $approve[0][1] => '승인 (추천)' }, @approve));
@@ -204,7 +284,9 @@ ok !-e "$home/.claude/harness/logs/errors.log", '훅 실행 중 오류 기록이
     or diag do { open my $fh, '<', "$home/.claude/harness/logs/errors.log"; local $/; <$fh> };
 
 # ---- cancel 하면 plan 상태를 지움 ----
-run_hook($home, 'PreToolUse', bash(': dev-flow cancel', 'p3'));
+is run_hook($home, 'PreToolUse', bash(': dev-flow cancel', 'p3'))->{code}, 2, '구현 단계의 cancel은 승인을 받으라고 막음';
+my @cancel = [CANCEL_HEADER, '그만둘까요?', [['계속하기 (추천)', '이어 갑니다.'], ['그만두기', '흐름을 끝냅니다.']]];
+run_hook($home, 'PostToolUse', { %{ answered_input({ $cancel[0][1] => '그만두기' }, @cancel) }, prompt_id => 'p3' });
 is state()->{phase}, 'idle', 'cancel로 대기 단계';
 ok !exists state()->{plan}, 'cancel 하면 plan 상태가 지워짐';
 
@@ -217,7 +299,7 @@ ok !exists state()->{plan}, 'cancel 하면 plan 상태가 지워짐';
     post(': dev-flow table 목표=명확 범위=명확 하지않을것=명확 동작=명확 예외=명확 제약=명확 완료기준=명확 기존코드=해당없음');
     run_hook($home, 'PostToolUse', answered_input({ $end[0][1] => '마치기 (추천)' }, @end));
     make_path("$work/docs/plans");
-    write_plan('p.md', "전체 테스트: `make test`\n\n| 단위 | 종류 | 선행 | 파일 | 테스트 |\n|---|---|---|---|---|\n| U1 | 코드 | - | a.c | make t1 |\n");
+    write_plan('p.md', "전체 테스트: `make test`\n\n| 단위 | 종류 | 선행 | 파일 | 테스트 |\n|---|---|---|---|---|\n| U1 | 코드 | - | a.c, t/a.t | make t1 |\n");
     like post(': dev-flow plan docs/plans/p.md'), qr/검사를 통과/, '두 번째 계획 통과';
     ok state()->{plan}, '계획 저장';
     run_hook($home, 'PreToolUse', bash(': dev-flow requirement 둘'));

@@ -30,6 +30,12 @@ my @read = (
     q{python3 -c 'print("a,b".replace(",", " "))'}, q{python3 -Ic 'import sys; print(sys.version)'},
     q{python3 -c 'import re; print(re.findall("x", "xx"))'}, q{python3 -c 'import sys; sys.stdout.write("x")'},
     q{perl -ne 'print' a.txt b.txt}, q{perl -e 'print 1' -- -i}, q{perl -e'print 1'},
+    # env 뒤의 명령, sort, uniq, xxd, sed 스크립트, git --output (읽기로 남아야 하는 것)
+    "env", "env X=1", "env ls -la", "env X=1 Y=2 cat a", "sort -r a", "sort -n -t , -k2 a", "sort -to a",
+    "uniq a", "uniq -c a", "uniq -f 1 a", "xxd a", "xxd -l 16 a", "git diff --output-indicator-new=+",
+    q{sed "s/a/b/" a}, q{sed -n '/word/p' a}, q{sed -n -e '1p' -e '$p' a}, q{sed '/x/d; s/a/b/g' a},
+    q{sed -E 's/(a|b)/c/2' a}, q{sed 'y/abc/xyz/' a}, q{sed -n '/a\/b/p' a}, q{sed '1!G;h;$!d' a},
+    q{grep "write" a | sed -n 1p}, q{sed -n '/x/{p;q}' a}, q{sed '/x/i hello' a}, q{sed -n '/[/]/p' a},
 );
 my @write = (
     'echo hi > a.txt', 'mkdir x', 'rm -rf x', 'git commit -m x', 'git push', 'git switch -c feat',
@@ -62,6 +68,16 @@ my @write = (
     q{python3 -c 'import zipfile; zipfile.ZipFile("a.zip").extractall()'},
     q{python3 -c 'import os; os.posix_spawn("/bin/rm", ["rm","x"], {})'},
     q{python3 -c 'from pathlib import Path; Path("a").replace("b")'},
+    # env로 감싼 쓰기, sort -o, uniq 출력 파일, xxd -r, sed의 w/W/e, git --output
+    "env perl -i -pe s/a/b/ f", "env X=1 rm x", "env -i ls", "env -u X ls", "env -- ls", "env X=1 sh -c ls",
+    "sort -o out a", "sort -ro out a", "sort -o'out' a", "sort --output=out a", "sort --output out a",
+    "sort --compress-program=gzip a", "uniq a out", "uniq -c a out", "xxd -r a b", "xxd -r -p a", "xxd a out",
+    q{sed -n 'w out' a}, q{sed '/x/w out' a}, q{sed -n '1e date' a}, q{sed 'W out' a},
+    q{sed 's/a/b/w out' a}, q{sed 's/a/b/e' a}, q{sed -n '/x/{w out
+}' a}, q{sed -n -e 1p -e 'w out' a},
+    "sed -n w out a", "sed -f script.sed a", q{sed '/a\/b/w out' a}, q{sed -n '$!{h;w out
+}' a},
+    q{env sed -n 'w out' a}, "git diff --output=x", "git log --output x", "git show --output=y HEAD",
 );
 ok $b->is_read_only($_), "읽기 전용: $_" for @read;
 ok !$b->is_read_only($_), "바꾸는 명령: $_" for @write;
