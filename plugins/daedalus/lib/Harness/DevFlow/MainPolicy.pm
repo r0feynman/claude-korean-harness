@@ -80,7 +80,7 @@ sub _norm {
 # 메인 세션이 쓸 수 있는 git 하위 명령입니다. 작업 트리의 파일 내용을 바꾸는 명령(apply 등)은 없습니다.
 # checkout, restore, reset은 작업 트리를 바꾸지 않는 꼴만 따로 판정합니다(%GIT_ARGS).
 my %GIT_SUB = map { $_ => 1 } qw(
-    status log diff show rev-parse ls-files blame describe shortlog reflog
+    status log diff show rev-parse ls-files blame describe shortlog reflog init
     branch switch add commit push fetch pull merge tag remote
 );
 my %GIT_ARGS = (checkout => \&_git_checkout, restore => \&_git_restore, reset => \&_git_reset);

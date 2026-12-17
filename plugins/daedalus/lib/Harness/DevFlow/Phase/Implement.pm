@@ -47,7 +47,7 @@ my $CD_DIR = qr{"[^"\$`]*"|'[^']*'|[^\s;&|`\$()<>"']+};
 my $SAFE_REDIR = qr{(?:^|(?<=\s))(?:&>>?\s*/dev/null|\d*>&\d+|\d*>>?\s*/dev/null)(?=[\s;&|]|$)};
 # 준비 명령(설치, 폴더 만들기)과 검사 명령(문법 검사, 타입 검사, 린트, 테스트)입니다. etc/dev-flow.conf의 기본값과 같습니다.
 use constant SUBAGENT_BASH_ALLOW => 'mkdir|npm install|npm ci|pnpm install|pnpm add|yarn add|yarn install|pip install|pip3 install'
-    . '|uv add|uv sync|cargo add|go mod|go get|bundle install|composer install'
+    . '|python -m pip install|python3 -m pip install|.venv/bin/pip install|python -m venv|python3 -m venv|uv venv|uv add|uv sync|cargo add|go mod|go get|bundle install|composer install'
     . '|perl -c|node --check|npx tsc|tsc|cargo check|cargo clippy|go vet|go build|npx eslint|eslint|ruff|mypy'
     . '|pytest|python -m pytest|python3 -m pytest|npm test|npm run test|npm run lint|prove|ego-browser skill';
 # heredoc으로 본문을 넘겨 실행해도 되는 명령의 앞부분입니다(ego lite 브라우저). etc/dev-flow.conf의 기본값과 같습니다.
