@@ -754,6 +754,102 @@ like do { open my $fh, '<:encoding(UTF-8)', "$TestKit::ROOT/etc/dev-flow.conf" o
     ok !$p2->subagent_bash_ok('mkdir x'), '설정에 없으면 mkdir도 막음';
 }
 
+# =========================== E4: 서브에이전트의 heredoc 허용 ===========================
+{
+    my $p = Harness::DevFlow::Phase::Implement->new(config => Harness::Config->new);
+    my $conf = do { open my $fh, '<:encoding(UTF-8)', "$TestKit::ROOT/etc/dev-flow.conf" or die; local $/; <$fh> };
+    my ($conf_here) = $conf =~ /^subagent_heredoc_allow\s*=\s*(.*?)\s*$/m;
+    is $conf_here, 'ego-browser nodejs', 'dev-flow.conf의 subagent_heredoc_allow 기본값은 ego-browser nodejs';
+    is $conf_here, Harness::DevFlow::Phase::Implement::SUBAGENT_HEREDOC_ALLOW, 'subagent_heredoc_allow는 코드 기본값과 같음';
+    like $conf, qr/^#[^\n]*heredoc[^\n]*\n(?:#[^\n]*\n)*subagent_heredoc_allow\s*=/m, 'subagent_heredoc_allow 위에 설명 주석';
+    my ($conf_allow) = $conf =~ /^subagent_bash_allow\s*=\s*(.*?)\s*$/m;
+    my %allow = map { ($_ => 1) } split /\|/, $conf_allow // '';
+    ok $allow{'ego-browser skill'}, 'subagent_bash_allow 기본값에 ego-browser skill';
+    ok $p->subagent_bash_ok('ego-browser skill'), 'ego-browser skill 허용';
+    ok !$p->subagent_bash_ok('ego-browser upgrade'), 'ego-browser upgrade는 막음';
+
+    my $body = "const t = await browser.newTab();\nconst f = (x) => x > 1 ? `\${x}` : \$(x);\nconsole.log(await t.title());\n";
+    ok $p->subagent_bash_ok("ego-browser nodejs <<'JS'\n${body}JS"), "<<'JS' heredoc 허용(본문은 보지 않음)";
+    ok $p->subagent_bash_ok("ego-browser nodejs <<'JS'\n${body}JS\n"), '끝의 줄바꿈은 괜찮음';
+    ok $p->subagent_bash_ok("ego-browser nodejs <<\"JS\"\n${body}JS"), '<<"JS" 허용';
+    # 따옴표 없는 TAG는 본문의 명령 치환을 막으므로 $( 와 `가 없는 본문으로 확인합니다.
+    my $plain_body = "const t = await browser.newTab();\nconsole.log([1, 2].map((x) => x > 1));\n";
+    ok $p->subagent_bash_ok("ego-browser nodejs <<JS\n${plain_body}JS"), '<<JS 허용';
+    ok $p->subagent_bash_ok("ego-browser nodejs <<-JS\n${plain_body}\t\tJS"), '<<-JS는 끝 줄 앞의 탭 허용';
+    ok !$p->subagent_bash_ok("ego-browser nodejs <<JS\n${body}JS"), '따옴표 없는 TAG 본문에 ` 나 $( 가 있으면 막음';
+    ok $p->subagent_bash_ok("ego-browser nodejs <<'EOF'\n${body}EOF\n\n"), '다른 TAG와 끝의 빈 줄';
+    ok $p->subagent_bash_ok("  ego-browser nodejs <<'JS'  \n${body}JS"), '첫 줄 앞 공백과 TAG 뒤 공백은 괜찮음';
+    ok $p->subagent_bash_ok("ego-browser nodejs <<'JS'\nJS"), '본문이 없어도 허용';
+    ok $p->subagent_bash_ok("~/.local/bin/ego-browser nodejs <<'JS'\n${body}JS"), '~ 경로가 붙은 명령 이름';
+    ok $p->subagent_bash_ok("/Users/x/.local/bin/ego-browser nodejs <<'JS'\n${body}JS"), '절대 경로가 붙은 명령 이름';
+
+    ok !$p->subagent_bash_ok("ego-browser nodejs <<'JS' > out.txt\n${body}JS"), 'heredoc 뒤 리다이렉션은 막음';
+    ok !$p->subagent_bash_ok("ego-browser nodejs <<'JS' && rm -rf x\n${body}JS"), 'heredoc 뒤 && 명령은 막음';
+    ok !$p->subagent_bash_ok("ego-browser nodejs <<'JS' | sh\n${body}JS"), 'heredoc 뒤 파이프는 막음';
+    ok !$p->subagent_bash_ok("ego-browser nodejs <<'JS'; rm -rf x\n${body}JS"), 'heredoc 뒤 ; 명령은 막음';
+    ok !$p->subagent_bash_ok("ego-browser nodejs <<'JS'\n${body}JS\nrm -rf x"), '끝 줄 뒤에 명령이 있으면 막음';
+    ok !$p->subagent_bash_ok("ego-browser nodejs <<'JS'\n${body}JS\nJS\nrm -rf x"), '끝 TAG 뒤에 또 다른 줄이 있으면 막음';
+    ok !$p->subagent_bash_ok("ego-browser nodejs <<'JS'\n${body}"), '끝 TAG가 없으면 막음';
+    ok !$p->subagent_bash_ok("ego-browser nodejs <<'JS'\n${body}JS x"), '끝 줄이 TAG만이 아니면 막음';
+    ok !$p->subagent_bash_ok("ego-browser nodejs <<'JS'\n${body}\tJS"), '<<가 아니면 끝 줄 앞 탭은 막음';
+    ok !$p->subagent_bash_ok("ego-browser nodejs <<'JS'\n${body}EOF"), '다른 TAG로 끝나면 막음';
+    ok !$p->subagent_bash_ok("node <<'JS'\n${body}JS"), '허용 목록 밖 명령(node)은 막음';
+    ok !$p->subagent_bash_ok("sh <<'EOF'\nrm -rf x\nEOF"), '허용 목록 밖 명령(sh)은 막음';
+    ok !$p->subagent_bash_ok("ego-browser upgrade <<'JS'\n${body}JS"), 'ego-browser upgrade heredoc은 막음';
+    ok !$p->subagent_bash_ok("ego-browser nodejsx <<'JS'\n${body}JS"), '앞부분은 낱말 단위로 비교';
+    ok !$p->subagent_bash_ok("ego-browser nodejs --x <<'JS'\n${body}JS"), '앞부분과 heredoc 사이에 다른 낱말이 있으면 막음';
+    ok !$p->subagent_bash_ok("my-ego-browser nodejs <<'JS'\n${body}JS"), '명령 이름은 경로 뒤 낱말 전체로 비교';
+    ok !$p->subagent_bash_ok("rm -rf x; ego-browser nodejs <<'JS'\n${body}JS"), 'heredoc 앞에 다른 명령이 있으면 막음';
+    ok !$p->subagent_bash_ok("\$(rm -rf x)/ego-browser nodejs <<'JS'\n${body}JS"), '경로에 명령 치환이 있으면 막음';
+    ok !$p->subagent_bash_ok("ego-browser nodejs <<'JS'\n"), '본문도 끝 TAG도 없으면 막음';
+    # 셸은 TAG만 있는 첫 줄에서 heredoc을 끝내고 나머지 줄을 명령으로 실행합니다.
+    ok !$p->subagent_bash_ok("ego-browser nodejs <<'JS'\nJS\nrm -rf x\nJS"), '본문 중간에 TAG만 있는 줄이 있으면 막음';
+    ok !$p->subagent_bash_ok("ego-browser nodejs <<-JS\nx\n\tJS\nrm -rf x\nJS"), '<<-는 탭 뒤 TAG 줄도 끝으로 봄';
+    ok $p->subagent_bash_ok("ego-browser nodejs <<'JS'\n\tJS\n JS\nJS x\nJS"), '<<에서 탭/공백이 붙은 TAG 줄은 본문';
+    # 따옴표 없는 TAG는 셸이 본문의 명령 치환을 실행합니다.
+    ok !$p->subagent_bash_ok("ego-browser nodejs <<JS\nconsole.log('\$(rm -rf x)')\nJS"), '따옴표 없는 TAG 본문의 $( 는 막음';
+    ok !$p->subagent_bash_ok("ego-browser nodejs <<-JS\nconsole.log(`rm -rf x`)\nJS"), '따옴표 없는 TAG 본문의 ` 는 막음';
+    ok $p->subagent_bash_ok("ego-browser nodejs <<\"JS\"\nconsole.log(`\$(x)`)\nJS"), '따옴표 친 TAG 본문은 보지 않음';
+
+    my $dir = tempdir(CLEANUP => 1);
+    open my $fh, '>', "$dir/c.conf" or die;
+    print $fh "subagent_heredoc_allow = python3|deno run\n";
+    close $fh;
+    my $p2 = Harness::DevFlow::Phase::Implement->new(config => Harness::Config->new(file => "$dir/c.conf"));
+    ok $p2->subagent_bash_ok("deno run <<'TS'\nconsole.log(1 > 0)\nTS"), '설정의 subagent_heredoc_allow를 씀';
+    ok !$p2->subagent_bash_ok("ego-browser nodejs <<'JS'\nx\nJS"), '설정에 없으면 ego-browser nodejs도 막음';
+}
+
+# ---- E4: 훅을 거친 서브에이전트 heredoc ----
+{
+    local $home = new_home();
+    seed(phase => 'implement', plan => sample_plan());
+    agent_pre('general-purpose', ': dev-flow unit U1');
+    sub_start('e4');
+    as_signal('e4', ': dev-flow unit U1');
+    # EgoLite는 사용자가 ego를 말한 세션에서만 ego-browser를 허용합니다. 같은 세션(같은 home)에 ego를 켭니다.
+    # 구현 단계의 DevFlow는 UserPromptSubmit에서 안내만 넣고 상태를 바꾸지 않습니다.
+    my $before = state();
+    run_hook($home, 'UserPromptSubmit', { prompt_id => 'p-ego', cwd => $work, prompt => 'ego lite로 브라우저 작업을 해 줘' });
+    is_deeply state(), $before, 'ego를 켜는 프롬프트는 dev-flow 상태를 바꾸지 않음';
+    my $js = "ego-browser nodejs <<'JS'\nconst t = await browser.newTab();\nconsole.log([1,2].map(x => x > 1));\nJS";
+    is as_bash('e4', $js)->{code}, 0, '서브에이전트의 ego-browser nodejs heredoc은 훅을 통과';
+    is as_bash('e4', 'ego-browser skill')->{code}, 0, '서브에이전트의 ego-browser skill은 훅을 통과';
+    is as_bash('e4', "ego-browser nodejs <<'JS' > out.txt\nx\nJS")->{code}, 2, 'heredoc 뒤 리다이렉션은 훅이 막음';
+    is as_bash('e4', "node <<'JS'\nx\nJS")->{code}, 2, '허용 밖 heredoc은 훅이 막음';
+}
+# ego를 켜지 않은 세션에서는 dev-flow가 허용해도 EgoLite가 막습니다.
+{
+    local $home = new_home();
+    seed(phase => 'implement', plan => sample_plan());
+    agent_pre('general-purpose', ': dev-flow unit U1');
+    sub_start('e4off');
+    as_signal('e4off', ': dev-flow unit U1');
+    my $r = as_bash('e4off', "ego-browser nodejs <<'JS'\nconst t = await browser.newTab();\nconsole.log([1,2].map(x => x > 1));\nJS");
+    is $r->{code}, 2, 'ego를 켜지 않은 세션의 서브에이전트 heredoc은 EgoLite가 막음';
+    like $r->{err}, qr/ego lite를 요청하지 않았습니다/, '막은 이유에 ego lite';
+}
+
 # ---- 기준 폴더: 파일 판정과 테스트 실행 명령 ----
 my $BASE_RUN = 'cd plugins/daedalus && prove -l t/a.t; echo "dev-flow-exit=$?"';
 {

@@ -12,7 +12,8 @@ package Harness::DevFlow::Phase::Implement;
 #   경로 판정의 기준은 저장소 루트(plan.root, 없으면 계획 단계의 root_for, flow도 없으면 cwd)입니다. 도구의 상대 경로는 cwd로 풉니다.
 #   파일은 정규화한 절대 경로가 <루트>/<단위의 paths 항목>과 정확히 같아야 합니다(paths가 없는 오래된 계획은 <루트>/<기준 폴더>/<계획 파일>).
 #   그래서 기준 폴더 바깥 파일(예: ../../README.md)도 루트 안이면 고칠 수 있습니다.
-#   Bash는 읽기 전용, 그 단위의 테스트 실행 명령, 설정 subagent_bash_allow의 앞부분과 맞는 조각(준비와 검사 명령)만 실행할 수 있습니다.
+#   Bash는 읽기 전용, 그 단위의 테스트 실행 명령, 설정 subagent_bash_allow의 앞부분과 맞는 조각(준비와 검사 명령),
+#   설정 subagent_heredoc_allow의 앞부분을 heredoc으로 실행하는 명령(예: ego-browser nodejs <<'JS' … JS)만 실행할 수 있습니다.
 #   테스트는 `[cd <기준 폴더> && ]<단위 테스트 명령>; echo "dev-flow-exit=$?"` 형식으로 실행하고(기준 폴더가 있으면 cd가 꼭 있어야 하고,
 #   cd 대상은 <루트>/<기준 폴더>와 같아야 함), stdout의 마지막 줄 `dev-flow-exit=숫자`를 읽어 단계를 옮깁니다.
 #   비교 전에 2>&1, >/dev/null 같은 리다이렉션은 지웁니다.
@@ -48,15 +49,21 @@ my $SAFE_REDIR = qr{(?:^|(?<=\s))(?:&>>?\s*/dev/null|\d*>&\d+|\d*>>?\s*/dev/null
 use constant SUBAGENT_BASH_ALLOW => 'mkdir|npm install|npm ci|pnpm install|pnpm add|yarn add|yarn install|pip install|pip3 install'
     . '|uv add|uv sync|cargo add|go mod|go get|bundle install|composer install'
     . '|perl -c|node --check|npx tsc|tsc|cargo check|cargo clippy|go vet|go build|npx eslint|eslint|ruff|mypy'
-    . '|pytest|python -m pytest|python3 -m pytest|npm test|npm run test|npm run lint|prove';
+    . '|pytest|python -m pytest|python3 -m pytest|npm test|npm run test|npm run lint|prove|ego-browser skill';
+# heredoc으로 본문을 넘겨 실행해도 되는 명령의 앞부분입니다(ego lite 브라우저). etc/dev-flow.conf의 기본값과 같습니다.
+use constant SUBAGENT_HEREDOC_ALLOW => 'ego-browser nodejs';
 
 sub init {
     my ($self) = @_;
     $self->{policy} = Harness::DevFlow::MainPolicy->new(config => $self->config, bash => $self->{bash});
     my $ttl = $self->config->get('assign_ttl', 120);
     $self->{assign_ttl} = (defined $ttl && $ttl =~ /^\d+$/) ? 0 + $ttl : 120;
-    $self->{sub_allow} = [ grep { length } map { s/^\s+|\s+$//gr } split /\|/, $self->config->get('subagent_bash_allow', SUBAGENT_BASH_ALLOW) ];
+    $self->{sub_allow} = _prefixes($self->config->get('subagent_bash_allow', SUBAGENT_BASH_ALLOW));
+    $self->{here_allow} = _prefixes($self->config->get('subagent_heredoc_allow', SUBAGENT_HEREDOC_ALLOW));
 }
+
+# "|"로 나눈 앞부분 목록입니다. 앞뒤 공백을 지우고 빈 항목은 뺍니다.
+sub _prefixes { [ grep { length } map { s/^\s+|\s+$//gr } split /\|/, ($_[0] // '') ] }
 
 sub policy { $_[0]{policy} }
 
@@ -449,6 +456,7 @@ sub check_subagent_bash {
 sub subagent_bash_ok {
     my ($self, $cmd) = @_;
     return 0 unless defined $cmd && $cmd =~ /\S/;
+    return 1 if $self->subagent_heredoc_ok($cmd);
     return 1 if $self->{bash}->is_read_only($cmd);
     return 0 if $cmd =~ /\$\(|`|[<>]\(/;
     my $plain = _strip_redir($cmd);
@@ -459,6 +467,27 @@ sub subagent_bash_ok {
         next if $self->{bash}->is_read_only($s);
         return 0 unless grep { $s eq $_ || index($s, "$_ ") == 0 } @{ $self->{sub_allow} };
     }
+    return 1;
+}
+
+# 명령 전체가 subagent_heredoc_allow 앞부분 하나를 heredoc으로 실행하는 것인지 봅니다.
+# 첫 줄: [경로/]<앞부분> <<TAG (<<'TAG', <<"TAG", <<-TAG도 됨), 그 뒤에는 공백만 옵니다.
+# 마지막 줄(끝의 빈 줄 제외): TAG만 있어야 합니다(<<-는 앞의 탭 허용). 셸은 TAG만 있는 첫 줄에서 heredoc을 끝내고
+# 나머지 줄을 명령으로 실행하므로, 본문에 끝 줄과 같은 줄이 있으면 막습니다.
+# 따옴표 친 TAG의 본문은 보지 않습니다. 따옴표 없는 TAG는 셸이 본문의 명령 치환을 실행하므로 $( 나 `가 있으면 막습니다.
+sub subagent_heredoc_ok {
+    my ($self, $cmd) = @_;
+    my @lines = split /\n/, $cmd, -1;
+    pop @lines while @lines && $lines[-1] !~ /\S/;
+    return 0 unless @lines >= 2;
+    my ($words, $dash, $quote, $tag) = shift(@lines) =~ m{^\s*(?:[\w.~-]*/)*(\S.*?)[ \t]+<<(-?)(['"]?)([A-Za-z_]\w*)\3[ \t]*$}
+        or return 0;
+    $words = join ' ', split /[ \t]+/, $words;
+    return 0 unless grep { $words eq join(' ', split /\s+/) } @{ $self->{here_allow} };
+    my $end = $dash ? qr/^\t*\Q$tag\E$/ : qr/^\Q$tag\E$/;
+    return 0 unless pop(@lines) =~ $end;
+    return 0 if grep { $_ =~ $end } @lines;
+    return 0 if !$quote && grep { /\$\(|`/ } @lines;
     return 1;
 }
 
