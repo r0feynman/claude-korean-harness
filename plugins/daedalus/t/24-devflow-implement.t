@@ -185,9 +185,14 @@ is state()->{phase}, 'idle', '"그만두기"를 고르면 대기 단계';
 ok !exists state()->{work}, 'cancel 하면 work가 지워짐';
 
 seed(phase => 'implement', plan => sample_plan(), work => { U1 => { status => 'done' } });
+is bash_pre(': dev-flow requirement 다른 일')->{code}, 2, '구현 단계의 requirement는 승인 없이 막음';
+is state()->{phase}, 'implement', '막힌 requirement로는 단계가 바뀌지 않음';
+ok exists state()->{work}, '막힌 requirement로는 work가 남음';
+run_hook($home, 'PostToolUse', answered_input({ $cancel_q[0][1] => CANCEL_STOP }, @cancel_q));
+is state()->{phase}, 'idle', '"그만두기"로 흐름을 끝냄';
+ok !exists state()->{work}, '그만두면 work가 지워짐';
 bash_pre(': dev-flow requirement 다른 일');
-is state()->{phase}, 'confirm', '새 요구사항 시작';
-ok !exists state()->{work}, '새 요구사항을 시작하면 work가 지워짐';
+is state()->{phase}, 'confirm', '그만둔 뒤 새 요구사항 시작';
 
 # =========================== U8: 에이전트 배정과 동시 상한 ===========================
 
@@ -277,8 +282,12 @@ sub answer_more { ctx_of(run_hook($home, 'PostToolUse', answered_input({ $more[0
 
     answer_more('7개까지 허용 (추천)');
     is agents()->{limit}, 7, '다시 올림';
+    is bash_pre(': dev-flow requirement 새 일')->{code}, 2, '구현 단계의 requirement는 막음';
+    is agents()->{limit}, 7, '막힌 requirement로는 상한을 바꾸지 않음';
+    run_hook($home, 'PostToolUse', answered_input({ $cancel_q[0][1] => CANCEL_STOP }, @cancel_q));
+    is agents()->{limit}, undef, '"그만두기"로 흐름을 끝내면 상한을 되돌림';
     bash_pre(': dev-flow requirement 새 일');
-    is agents()->{limit}, undef, '새 요구사항을 시작해도 상한을 되돌림';
+    is state()->{phase}, 'confirm', '그만둔 뒤 새 요구사항 시작';
 
     sub_stop("e$_") for 2 .. 7;
     is running(), 0, '모두 끝남';
@@ -444,9 +453,11 @@ my $RUN = 'prove -l t/a.t; echo "dev-flow-exit=$?"';
     like $r->{err}, qr/red 단계에서는 테스트를 쓰고 실행하는 일만 합니다/, 'red Bash 이유';
     is as_bash('agent-1', $RUN)->{code}, 0, 'red에서 테스트 실행 명령은 통과';
     is as_bash('agent-1', "cd $work && $RUN")->{code}, 0, 'cd 대상이 기준 폴더(없으면 cwd)면 테스트 실행 명령으로 봄';
-    is as_bash('agent-1', "cd $work/plugins/daedalus && $RUN")->{code}, 2, 'cd 대상이 기준 폴더가 아니면 막음 (F7)';
+    is as_bash('agent-1', "cd $work/plugins/daedalus && $RUN")->{code}, 0, 'prove는 검사 명령이라 다른 폴더로 cd 해도 실행은 통과 (G5)';
+    is as_run('agent-1', "cd $work/plugins/daedalus && $RUN", "dev-flow-exit=1\n"), '', 'cd 대상이 기준 폴더가 아니면 테스트 실행으로 기록하지 않음 (F7)';
     is as_bash('agent-1', "cd x; rm -rf y && $RUN")->{code}, 2, 'cd 자리에 다른 명령을 끼우면 막음';
-    is as_bash('agent-1', "prove -l t/b.t; echo \"dev-flow-exit=\$?\"")->{code}, 2, '다른 단위의 테스트 명령은 막음';
+    is as_run('agent-1', "prove -l t/b.t; echo \"dev-flow-exit=\$?\"", "dev-flow-exit=1\n"), '', '다른 단위의 테스트 명령은 기록하지 않음';
+    is as_bash('agent-1', "make test; echo \"dev-flow-exit=\$?\"")->{code}, 2, '허용 목록에 없는 다른 테스트 명령은 막음';
     is as_bash('agent-1', 'git status')->{code}, 0, 'red에서도 읽기 전용 Bash는 통과';
 
     # 같은 에이전트가 다시 보내도 TDD 상태를 지우지 않음
@@ -629,7 +640,6 @@ like do { open my $fh, '<:encoding(UTF-8)', "$TestKit::ROOT/etc/dev-flow.conf" o
     my $g = prompt_text();
     like $g, qr/\| U1 \| 코드 \| 대기 \|/, '오래된 배정은 진행 표에서 대기';
     like $g, qr/지금 시작할 수 있는 단위: U1, U2/, '오래된 배정은 다시 시작할 수 있음';
-    like as_signal('late', ': dev-flow unit U1'), qr/맡기지 않았/, '오래된 배정에는 묶을 수 없음';
     is agent_pre('general-purpose', ': dev-flow unit U1')->{code}, 0, '오래된 배정은 다시 배정 가능';
     ok unit_of('U1')->{assigned_at} > time - 60, '다시 배정하면 assigned_at 갱신';
 
@@ -718,8 +728,13 @@ like do { open my $fh, '<:encoding(UTF-8)', "$TestKit::ROOT/etc/dev-flow.conf" o
     is_deeply [ $p->policy->allow_list ], ['*.md'], '설정이 없으면 구현 단계의 main_allow 기본값도 *.md';
     is $p->{assign_ttl}, 120, '설정이 없으면 assign_ttl 120';
     my $conf = do { open my $fh, '<:encoding(UTF-8)', "$TestKit::ROOT/etc/dev-flow.conf" or die; local $/; <$fh> };
-    like $conf, qr/^subagent_bash_allow\s*=\s*mkdir\|npm install\|npm ci\|pnpm install\|pnpm add\|yarn add\|yarn install\|pip install\|pip3 install\|uv add\|uv sync\|cargo add\|go mod\|go get\|bundle install\|composer install$/m,
-        'dev-flow.conf에 subagent_bash_allow 기본값';
+    my ($conf_allow) = $conf =~ /^subagent_bash_allow\s*=\s*(.*?)\s*$/m;
+    is $conf_allow, Harness::DevFlow::Phase::Implement::SUBAGENT_BASH_ALLOW, 'dev-flow.conf의 subagent_bash_allow는 코드 기본값과 같음';
+    my %allow = map { ($_ => 1) } split /\|/, $conf_allow // '';
+    ok $allow{$_}, "subagent_bash_allow 기본값에 $_" for 'mkdir', 'npm install', 'composer install',
+        'perl -c', 'node --check', 'npx tsc', 'tsc', 'cargo check', 'cargo clippy', 'go vet', 'go build', 'npx eslint', 'eslint',
+        'ruff', 'mypy', 'pytest', 'python -m pytest', 'python3 -m pytest', 'npm test', 'npm run test', 'npm run lint', 'prove';
+    like $conf, qr/검사 명령도 파일을 쓸 수 있으므로\(빌드 결과, 캐시\) 필요하면 줄이세요/, 'conf 주석: 검사 명령도 파일을 쓸 수 있음';
     ok $p->subagent_bash_ok('mkdir -p lib/sub'), '기본 허용: mkdir';
     ok $p->subagent_bash_ok('npm install left-pad && mkdir x'), '허용 조각끼리 && 로 이어도 허용';
     ok $p->subagent_bash_ok('cd lib; go mod tidy'), '읽기 전용 조각(cd)과 허용 조각';
@@ -762,8 +777,8 @@ my $BASE_RUN = 'cd plugins/daedalus && prove -l t/a.t; echo "dev-flow-exit=$?"';
     is as_bash('b1', $BASE_RUN)->{code}, 0, 'cd <기준 폴더> && 테스트 실행 명령은 통과';
     is as_bash('b1', "cd $work/plugins/daedalus && prove -l t/a.t; echo \"dev-flow-exit=\$?\"")->{code}, 0, 'cwd/기준 폴더 절대 경로로 cd 해도 통과';
     is as_bash('b1', "cd plugins/daedalus/ && prove -l t/a.t; echo \"dev-flow-exit=\$?\"")->{code}, 0, '끝의 /는 무시';
-    is as_bash('b1', $RUN)->{code}, 2, '기준 폴더가 있으면 cd 없는 실행 명령은 막음';
-    is as_bash('b1', "cd plugins && prove -l t/a.t; echo \"dev-flow-exit=\$?\"")->{code}, 2, '다른 폴더로 cd 하면 막음';
+    is as_bash('b1', $RUN)->{code}, 0, 'prove는 검사 명령이라 cd 없이도 실행은 통과 (G5, 기록은 아래처럼 안 함)';
+    is as_run('b1', "cd plugins && prove -l t/a.t; echo \"dev-flow-exit=\$?\"", "dev-flow-exit=1\n"), '', '다른 폴더로 cd 한 실행은 기록하지 않음';
     like as_run('b1', $RUN, "dev-flow-exit=1\n"), qr/^$/, 'cd 없는 명령의 결과는 기록하지 않음';
     like as_run('b1', $BASE_RUN, "not ok\ndev-flow-exit=1\n"), qr/지금 단계: green/, 'cd <기준 폴더> 명령의 결과는 기록';
 }
@@ -889,6 +904,176 @@ my $BASE_RUN = 'cd plugins/daedalus && prove -l t/a.t; echo "dev-flow-exit=$?"';
     local $home = new_home();
     seed(phase => 'implement', plan => sample_plan(), work => { U1 => { status => 'active', assigned_at => time - 200 } });
     like prompt_text(), qr/\| U1 \| 코드 \| 대기 \|/, '120초가 지난 배정은 대기';
+}
+
+# =========================== G5: 루트 기준 판정, 늦은 신호, Bash 오탐 ===========================
+
+# 기준 폴더 plugins/daedalus, 저장소 루트 $work. U4는 기준 폴더 바깥(../../README.md)을 고칩니다.
+sub root_plan {
+    my ($top) = @_;
+    my $p = { %{ sample_plan() }, base => 'plugins/daedalus', root => $top };
+    $p->{units} = [ map { { %$_, paths => [ map { "plugins/daedalus/$_" } @{ $_->{files} } ] } } @{ $p->{units} } ];
+    $p->{units}[3] = { %{ $p->{units}[3] }, files => ['../../README.md'], paths => ['README.md'] };
+    return $p;
+}
+my $ROOT_RUN = 'prove -l t/a.t; echo "dev-flow-exit=$?"';
+
+# ---- 메인 세션: cwd가 하위 폴더여도 plan.root 기준으로 판정 ----
+{
+    local $home = new_home();
+    my $top = $work;
+    local $work = "$top/plugins/daedalus";
+    make_path($work);
+    seed(phase => 'implement', plan => root_plan($top));
+    is pre({ tool_name => 'Write', tool_input => { file_path => "$top/README.md" } })->{code}, 0,
+        '메인 세션 cwd가 하위 폴더여도 루트 안의 *.md는 고칠 수 있음';
+    is pre({ tool_name => 'Write', tool_input => { file_path => "$top/docs/plans/p.md" } })->{code}, 0, '루트의 계획서도 고칠 수 있음';
+    is pre({ tool_name => 'Write', tool_input => { file_path => "$top/lib/A.pm" } })->{code}, 2, '루트의 코드 파일은 여전히 막음';
+    is pre({ tool_name => 'Write', tool_input => { file_path => '/elsewhere/x.md' } })->{code}, 2, '루트 바깥은 막음';
+}
+
+# ---- 서브에이전트: cwd가 하위 폴더여도 root/<paths> 기준으로 판정 ----
+{
+    local $home = new_home();
+    my $top = $work;
+    local $work = "$top/plugins/daedalus";    # 서브에이전트와 메인 세션의 cwd가 기준 폴더
+    make_path($work);
+    seed(phase => 'implement', plan => root_plan($top));
+    agent_pre('general-purpose', ': dev-flow unit U1');
+    sub_start('g1');
+    my $msg = as_signal('g1', ': dev-flow unit U1');
+    like $msg, qr/^\Qcd $top\/plugins\/daedalus && $ROOT_RUN\E$/m, 'cwd가 루트가 아니면 실행 명령 안내는 절대 경로로 cd';
+
+    is as_write('g1', 't/a.t')->{code}, 0, '상대 경로는 서브에이전트 cwd로 풀어 root/paths와 비교 (하위 폴더 cwd)';
+    is as_write('g1', "$top/plugins/daedalus/t/a.t")->{code}, 0, '절대 경로도 root/paths와 같으면 통과';
+    is as_write('g1', "$top/t/a.t")->{code}, 2, '루트의 같은 이름 파일은 다른 파일';
+    is as_write('g1', 'plugins/daedalus/t/a.t')->{code}, 2, 'cwd 기준으로 기준 폴더를 한 번 더 붙인 경로는 막음';
+    is as_write('g1', '/elsewhere/plugins/daedalus/t/a.t')->{code}, 2, '루트 바깥은 막음';
+
+    is as_bash('g1', "cd $top/plugins/daedalus && $ROOT_RUN")->{code}, 0, 'cd root/기준 폴더 절대 경로는 통과';
+    like as_run('g1', "cd . && $ROOT_RUN", "not ok\ndev-flow-exit=1\n"), qr/지금 단계: green/,
+        'cd 대상(상대)은 cwd로 풀어 root/기준 폴더와 같으면 테스트 실행으로 기록';
+    is as_run('g1', "cd plugins/daedalus && $ROOT_RUN", "ok\ndev-flow-exit=0\n"), '',
+        'cwd 기준으로 풀어 root/기준 폴더가 아니면 기록하지 않음';
+    is unit_of('U1')->{tdd}{stage}, 'green', '기록하지 않은 실행은 단계를 바꾸지 않음';
+}
+
+# ---- 서브에이전트: cwd가 다른 하위 폴더 ----
+{
+    local $home = new_home();
+    my $top = $work;
+    local $work = "$top/docs";
+    make_path($work);
+    seed(phase => 'implement', plan => root_plan($top));
+    agent_pre('general-purpose', ': dev-flow unit U1');
+    sub_start('g2');
+    as_signal('g2', ': dev-flow unit U1');
+    is as_write('g2', 't/a.t')->{code}, 2, '다른 하위 폴더에서 푼 상대 경로는 계획 파일이 아님';
+    is as_write('g2', "$top/plugins/daedalus/t/a.t")->{code}, 0, '절대 경로로 쓰면 통과';
+    like as_run('g2', "cd $top/plugins/daedalus && $ROOT_RUN", "not ok\ndev-flow-exit=1\n"), qr/지금 단계: green/,
+        'cd root/기준 폴더 절대 경로의 실행은 기록';
+}
+
+# ---- 기준 폴더 바깥 파일(../../README.md)도 루트 안이면 고칠 수 있음 ----
+{
+    local $home = new_home();
+    my $top = $work;
+    seed(phase => 'implement', plan => root_plan($top),
+        work => { map({ ($_ => { status => 'done' }) } qw(U1 U2 U3)), U4 => { status => 'active', assigned_at => time } });
+    my $msg = as_signal('d1', ': dev-flow unit U4');
+    like $msg, qr/\.\.\/\.\.\/README\.md/, '고칠 수 있는 파일은 계획에 적은 그대로 안내';
+    is as_write('d1', "$top/README.md")->{code}, 0, '루트의 README.md(../../README.md)는 통과';
+    is as_write('d1', 'README.md')->{code}, 0, '상대 경로(cwd가 루트)도 통과';
+    is as_write('d1', "$top/plugins/daedalus/README.md")->{code}, 2, '기준 폴더의 README.md는 다른 파일';
+    {
+        local $work = "$top/plugins/daedalus";
+        is as_write('d1', 'README.md')->{code}, 2, 'cwd가 기준 폴더면 README.md는 기준 폴더의 파일이라 막음';
+        is as_write('d1', "$top/README.md")->{code}, 0, 'cwd가 기준 폴더여도 루트 README.md 절대 경로는 통과';
+    }
+}
+
+# ---- paths가 없는 오래된 계획: root/기준 폴더/files ----
+{
+    local $home = new_home();
+    my $top = $work;
+    local $work = "$top/docs";
+    make_path($work);
+    seed(phase => 'implement', plan => { %{ sample_plan() }, base => 'plugins/daedalus', root => $top });
+    agent_pre('general-purpose', ': dev-flow unit U1');
+    sub_start('o1');
+    as_signal('o1', ': dev-flow unit U1');
+    is as_write('o1', "$top/plugins/daedalus/t/a.t")->{code}, 0, 'paths가 없으면 root/기준 폴더/files와 비교';
+    is as_write('o1', "$work/plugins/daedalus/t/a.t")->{code}, 2, 'cwd가 아니라 root 기준';
+}
+
+# ---- 늦은 unit 신호 ----
+{
+    local $home = new_home();
+    seed(phase => 'implement', plan => sample_plan(), work => { U1 => { status => 'active', assigned_at => time - 601 } });
+    my $msg = as_signal('late', ': dev-flow unit U1');
+    like $msg, qr/U1\(코드\)을 맡았습니다/, '배정 시간이 지났어도 묶이지 않은 배정이면 늦은 신호로 묶음';
+    is unit_of('U1')->{agent}, 'late', '늦게 알린 에이전트에게 묶음';
+    like prompt_text(), qr/\| U1 \| 코드 \| 진행 중 \|/, '늦게라도 묶이면 진행 중';
+    like as_signal('late2', ': dev-flow unit U1'), qr/다른 에이전트/, '이미 묶였으면 다른 에이전트는 묶지 않음';
+
+    # 시간이 지난 배정을 메인 세션이 다시 배정: 먼저 알린 쪽이 묶임
+    seed(phase => 'implement', plan => sample_plan(), work => { U1 => { status => 'active', assigned_at => time - 601 } });
+    is agent_pre('general-purpose', ': dev-flow unit U1')->{code}, 0, '시간이 지난 배정은 다시 배정';
+    ok unit_of('U1')->{assigned_at} > time - 60, '다시 배정하면 새 assigned_at';
+    like as_signal('new', ': dev-flow unit U1'), qr/맡았습니다/, '먼저 알린 에이전트가 묶임';
+    like as_signal('old', ': dev-flow unit U1'), qr/다른 에이전트/, '나중에 알린 에이전트는 묶지 않음';
+    is unit_of('U1')->{agent}, 'new', '묶음은 먼저 알린 쪽';
+
+    # 배정된 적 없거나 되돌린 단위는 거부
+    seed(phase => 'implement', plan => sample_plan(), work => { U1 => { status => 'todo', tdd => { stage => 'green', stale => 0, test_edited => 1 } } });
+    like as_signal('z', ': dev-flow unit U1'), qr/맡기지 않았/, '되돌린(todo) 단위는 묶지 않음';
+    like as_signal('z', ': dev-flow unit U2'), qr/맡기지 않았/, '한 번도 배정되지 않은 단위는 묶지 않음';
+    seed(phase => 'implement', plan => sample_plan(), work => { U1 => { status => 'active' } });
+    like as_signal('z', ': dev-flow unit U1'), qr/맡았습니다/, 'assigned_at이 없는 active(시간 만료 아님)는 지금처럼 묶음';
+}
+
+# ---- 서브에이전트 Bash: 리다이렉션과 검사 명령 ----
+{
+    my $p = Harness::DevFlow::Phase::Implement->new(config => Harness::Config->new);
+    ok $p->subagent_bash_ok($_), "검사 명령 허용: $_" for
+        'perl -c lib/A.pm 2>&1', 'node --check a.js', 'npx tsc --noEmit', 'tsc -p .', 'cargo check', 'cargo clippy &>/dev/null',
+        'go vet ./...', 'go build ./... 2>/dev/null', 'npx eslint src', 'eslint src', 'ruff check .', 'mypy src', 'pytest -q',
+        'python -m pytest -q 2>&1', 'python3 -m pytest', 'npm test', 'npm run test', 'npm run lint', 'prove -l t/ 2>&1 | tail -5',
+        'cd pkg && prove -l t/a.t 2>&1; echo "dev-flow-exit=$?"', 'perl -c lib/A.pm >/dev/null 2>&1';
+    ok !$p->subagent_bash_ok($_), "막음: $_" for
+        'pytestx', 'go build ./... > out.txt', 'prove -l t/ 2> err.log', 'npm run build', 'tsc && rm -rf dist';
+}
+{
+    local $home = new_home();
+    seed(phase => 'implement', plan => { %{ sample_plan() }, base => 'plugins/daedalus', root => $work });
+    agent_pre('general-purpose', ': dev-flow unit U1');
+    sub_start('v1');
+    as_signal('v1', ': dev-flow unit U1');
+    as_write('v1', "$work/plugins/daedalus/t/a.t");
+    my $run = sub { my $c = shift; ctx_of(as_post('v1', { tool_name => 'Bash', tool_input => { command => $c }, tool_response => { stdout => $_[0], stderr => '' } })) };
+    is $run->('cd plugins/daedalus && prove -l t/a.t2>&1; echo "dev-flow-exit=$?"', "dev-flow-exit=1\n"), '',
+        '낱말에 붙은 2>&1은 지우지 않음(다른 테스트 파일)';
+    is $run->('cd plugins/daedalus && prove -l t/a.t > out.txt; echo "dev-flow-exit=$?"', "dev-flow-exit=1\n"), '',
+        '파일로 내보내는 리다이렉션은 테스트 실행이 아님';
+    like $run->('cd plugins/daedalus && prove -l t/a.t 2>&1; echo "dev-flow-exit=$?"', "not ok\ndev-flow-exit=1\n"), qr/지금 단계: green/,
+        '2>&1이 붙은 테스트 실행도 기록';
+    is as_bash('v1', 'cd plugins/daedalus && prove -l t/a.t >/dev/null 2>&1; echo "dev-flow-exit=$?"')->{code}, 0, '>/dev/null 2>&1 붙은 실행은 통과';
+    like $run->('cd plugins/daedalus && prove -l t/a.t &>/dev/null; echo "dev-flow-exit=$?"', "ok\ndev-flow-exit=0\n"), qr/지금 단계: refactor/,
+        '&>/dev/null이 붙은 테스트 실행도 기록';
+    like $run->('cd plugins/daedalus && prove -l t/a.t 1>&2; echo "dev-flow-exit=$?" 2>/dev/null', "dev-flow-exit=0\n"), qr/지금 단계: refactor/,
+        '1>&2, 2>/dev/null도 지우고 비교';
+}
+
+# ---- 문서 단위가 막힐 때는 테스트 실행 명령 예를 보여 주지 않음 ----
+{
+    local $home = new_home();
+    seed(phase => 'implement', plan => { %{ sample_plan() }, base => 'plugins/daedalus' },
+        work => { map({ ($_ => { status => 'done' }) } qw(U1 U2)), U3 => { status => 'active', agent => 'c1' }, U4 => { status => 'active', agent => 'd1' } });
+    my $err = as_bash('d1', 'rm -rf tmp')->{err};
+    like $err, qr/서브에이전트가 실행할 수 없는 명령/, '문서 단위의 바꾸는 Bash는 막음';
+    unlike $err, qr/dev-flow-exit/, '문서 단위에는 테스트 실행 명령 예가 없음';
+    unlike $err, qr/읽어서 확인;/, '문서 단위의 확인 방법을 명령처럼 보여 주지 않음';
+    like as_bash('c1', 'rm -rf tmp')->{err}, qr/dev-flow-exit/, '코드 단위는 테스트 실행 명령 예를 보여 줌';
 }
 
 done_testing;

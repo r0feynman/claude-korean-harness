@@ -9,16 +9,20 @@ package Harness::DevFlow::Phase::Implement;
 #   상한은 "에이전트 추가" 질문에 사용자가 "N개까지 허용"으로 답하면 올립니다.
 #   TDD 관문: 서브에이전트가 `: dev-flow unit <단위>`를 보내면 그 단위에 묶습니다(work.<단위>.agent).
 #   묶인 서브에이전트는 그 단위의 파일만 고칠 수 있고, 코드 단위는 TddUnit(work.<단위>.tdd)이 red → green → refactor를 지킵니다.
-#   파일은 정규화한 절대 경로가 cwd/<기준 폴더>/<계획 파일>(기준 폴더가 없으면 cwd/<계획 파일>)과 정확히 같아야 합니다.
-#   Bash는 읽기 전용, 그 단위의 테스트 실행 명령, 설정 subagent_bash_allow의 앞부분과 맞는 조각만 실행할 수 있습니다.
-#   테스트는 `[cd <기준 폴더> && ]<단위 테스트 명령>; echo "dev-flow-exit=$?"` 형식으로 실행하고(기준 폴더가 있으면 cd가 꼭 있어야 함),
-#   stdout의 마지막 줄 `dev-flow-exit=숫자`를 읽어 단계를 옮깁니다.
+#   경로 판정의 기준은 저장소 루트(plan.root, 없으면 계획 단계의 root_for, flow도 없으면 cwd)입니다. 도구의 상대 경로는 cwd로 풉니다.
+#   파일은 정규화한 절대 경로가 <루트>/<단위의 paths 항목>과 정확히 같아야 합니다(paths가 없는 오래된 계획은 <루트>/<기준 폴더>/<계획 파일>).
+#   그래서 기준 폴더 바깥 파일(예: ../../README.md)도 루트 안이면 고칠 수 있습니다.
+#   Bash는 읽기 전용, 그 단위의 테스트 실행 명령, 설정 subagent_bash_allow의 앞부분과 맞는 조각(준비와 검사 명령)만 실행할 수 있습니다.
+#   테스트는 `[cd <기준 폴더> && ]<단위 테스트 명령>; echo "dev-flow-exit=$?"` 형식으로 실행하고(기준 폴더가 있으면 cd가 꼭 있어야 하고,
+#   cd 대상은 <루트>/<기준 폴더>와 같아야 함), stdout의 마지막 줄 `dev-flow-exit=숫자`를 읽어 단계를 옮깁니다.
+#   비교 전에 2>&1, >/dev/null 같은 리다이렉션은 지웁니다.
 #   release 신호(메인 세션): 진행 중 단위를 todo로 되돌리고 묶여 있던 에이전트를 실행 중 목록에서 뺍니다(TDD 기록은 남김).
 #   plan 신호(메인 세션): 계획 단계로 돌아가 다시 검사와 승인을 받습니다. work는 남겨 이름이 같은 단위는 상태를 이어 가고,
 #   다시 구현 단계에 들어올 때(enter) 계획에서 사라진 단위의 work를 지웁니다.
 #   완료: `: dev-flow done <단위>`로 단위를 끝내고(코드 단위는 TddUnit can_finish를 통과해야 함), 모두 끝나면 메인 세션이
 #   `: dev-flow complete`로 요구사항을 마칩니다. 단위를 끝내지 않은 서브에이전트의 SubagentStop은 한 번 막습니다.
-#   배정만 되고 설정 assign_ttl(초)이 지나도록 에이전트가 묶이지 않은 단위는 todo로 봅니다.
+#   배정만 되고 설정 assign_ttl(초)이 지나도록 에이전트가 묶이지 않은 단위는 todo로 봅니다(다시 배정할 수 있음).
+#   그래도 그 배정(assigned_at)이 남아 있으면 늦게 알린 서브에이전트를 묶어 줍니다. 다시 배정하면 assigned_at이 새로 바뀝니다.
 use strict;
 use warnings;
 use utf8;
@@ -37,10 +41,14 @@ sub signals { sort keys %SIGNAL }
 my %PATH_TOOL = map { $_ => 1 } qw(Write Edit MultiEdit NotebookEdit);
 # 테스트 실행 명령 앞의 `cd <폴더> && `의 폴더. 폴더 이름에 명령을 끼울 수 있는 글자는 받지 않습니다.
 my $CD_DIR = qr{"[^"\$`]*"|'[^']*'|[^\s;&|`\$()<>"']+};
-# 지워도 되는 리다이렉션입니다: 2>&1, >/dev/null 류.
-my $SAFE_REDIR = qr{&>>?\s*/dev/null|\d*>&\d+|\d*>>?\s*/dev/null};
+# 지워도 되는 리다이렉션입니다: 2>&1, 1>&2, >/dev/null, 2>/dev/null, &>/dev/null 류.
+# 낱말 앞(공백 뒤나 맨 앞)에서 시작하고 낱말 끝에서 끝나야 합니다. `t/a.t2>&1`의 2는 파일 이름의 일부라 지우지 않습니다.
+my $SAFE_REDIR = qr{(?:^|(?<=\s))(?:&>>?\s*/dev/null|\d*>&\d+|\d*>>?\s*/dev/null)(?=[\s;&|]|$)};
+# 준비 명령(설치, 폴더 만들기)과 검사 명령(문법 검사, 타입 검사, 린트, 테스트)입니다. etc/dev-flow.conf의 기본값과 같습니다.
 use constant SUBAGENT_BASH_ALLOW => 'mkdir|npm install|npm ci|pnpm install|pnpm add|yarn add|yarn install|pip install|pip3 install'
-    . '|uv add|uv sync|cargo add|go mod|go get|bundle install|composer install';
+    . '|uv add|uv sync|cargo add|go mod|go get|bundle install|composer install'
+    . '|perl -c|node --check|npx tsc|tsc|cargo check|cargo clippy|go vet|go build|npx eslint|eslint|ruff|mypy'
+    . '|pytest|python -m pytest|python3 -m pytest|npm test|npm run test|npm run lint|prove';
 
 sub init {
     my ($self) = @_;
@@ -78,6 +86,26 @@ sub base {
     $b =~ s{^(?:\./+)+}{};
     $b =~ s{/+$}{};
     return $b;
+}
+
+# 경로 판정의 기준인 저장소 루트(정규화한 절대 경로): plan.root, 없으면(예: 오래된 상태) 계획 단계의 root_for,
+# flow도 없으면 cwd입니다. 절대 경로로 정할 수 없으면 undef입니다.
+sub root {
+    my ($self, $ctx, $state, $flow) = @_;
+    my $r = $self->plan($state)->{root};
+    unless (defined $r && length $r) {
+        my $f = $self->flow($flow);
+        $r = $f ? $f->phase('plan')->root_for($ctx, $state) : $ctx->cwd;
+    }
+    return (defined $r && $r =~ m{^/}) ? _abs(undef, $r) : undef;
+}
+
+# 테스트를 실행할 폴더의 절대 경로: <루트>/<기준 폴더>, 기준 폴더가 없으면 루트입니다.
+sub test_dir {
+    my ($self, $state, $root) = @_;
+    return undef unless defined $root;
+    my $base = $self->base($state);
+    return _abs($root, length $base ? $base : '.');
 }
 
 # 고치려고 꺼낸 work 해시입니다. 상태에 없으면 만들어 넣습니다. 안쪽을 고친 뒤에는 save_work를 부릅니다.
@@ -207,7 +235,7 @@ sub before_tool {
     my $t = $ctx->tool_name;
     return $self->before_agent($ctx, $state, $flow) if $t eq 'Agent' || $t eq 'Task';
     return undef unless $self->is_mutating($ctx);
-    my ($ok, $why) = $self->policy->check($ctx, $self->test_commands($state));
+    my ($ok, $why) = $self->policy->check_at($ctx, $self->root($ctx, $state, $flow) // $ctx->cwd, $self->test_commands($state));
     return undef if $ok;
     return $self->result->block("[dev-flow] $why 구현 단계에서 메인 세션은 코드를 직접 고치지 않습니다. "
         . "이 일은 작업 단위를 맡은 서브에이전트에게 맡깁니다.");
@@ -275,7 +303,7 @@ sub signal_unit {
         $self->tdd($state, $unit->{id});
         $self->save_work($state);
     }
-    return $r->add_context($self->unit_brief($state, $unit));
+    return $r->add_context($self->unit_brief($state, $unit, $ctx));
 }
 
 # 돌려주는 값: (단위) 또는 (undef, 이유)
@@ -290,47 +318,73 @@ sub bindable_unit {
     my $status = $self->unit_status($state, $id);
     return (undef, "`$id`은 이미 끝난 단위입니다.") if $status eq 'done';
     return (undef, "`$id`은 메인 세션이 아직 맡기지 않았습니다. 메인 세션이 Agent로 맡긴 단위만 알릴 수 있습니다.")
-        unless $status eq 'active';
+        unless $status eq 'active' || $self->late_assignment($state, $id);
     my $owner = $self->work($state)->{$id}{agent};
     return (undef, "`$id`은 다른 에이전트가 이미 맡고 있습니다.") if defined $owner && $owner ne $agent;
     return ($unit);
 }
 
-# 테스트 실행 명령: `[cd <기준 폴더> && ]<단위 테스트 명령>; echo "dev-flow-exit=$?"`
-sub run_command {
-    my ($self, $state, $unit) = @_;
-    my $base = $self->base($state);
-    return (length $base ? "cd $base && " : '') . "$unit->{test}; echo \"dev-flow-exit=\$?\"";
+# 배정 시간(assign_ttl)이 지났지만 아직 아무에게도 묶이지 않은 배정입니다. 늦게 알린 서브에이전트는 묶어 줍니다.
+# 한 번도 배정되지 않았거나 되돌린 단위(assigned_at 없음)는 아닙니다.
+sub late_assignment {
+    my ($self, $state, $id) = @_;
+    my $u = $self->work($state)->{$id};
+    return ref $u eq 'HASH' && ($u->{status} // '') eq 'active' && $self->assignment_expired($u);
 }
 
-# 이 단위의 테스트 실행 명령인지 봅니다. cd 대상은 기준 폴더(상대 경로, 또는 cwd 기준으로 풀어 cwd/기준 폴더)만 받고,
+# 테스트 실행 명령: `[cd <폴더> && ]<단위 테스트 명령>; echo "dev-flow-exit=$?"`
+# 폴더는 기준 폴더(상대 경로)입니다. $ctx를 주었고 그 cwd가 루트가 아니면 <루트>/<기준 폴더>의 절대 경로로 씁니다
+# (기준 폴더가 없으면 루트).
+sub run_command {
+    my ($self, $state, $unit, $ctx) = @_;
+    return $self->cd_prefix($state, $ctx) . "$unit->{test}; echo \"dev-flow-exit=\$?\"";
+}
+
+sub cd_prefix {
+    my ($self, $state, $ctx) = @_;
+    my $base = $self->base($state);
+    my $root = $ctx ? $self->root($ctx, $state) : undef;
+    my $cwd  = $ctx ? _abs(undef, $ctx->cwd // '') : undef;
+    if (defined $root && !(defined $cwd && $cwd eq $root)) {
+        my $dir = $self->test_dir($state, $root);
+        return 'cd ' . ($dir =~ m{^[\w./+@%,:=-]+$} ? $dir : $dir =~ /'/ ? qq{"$dir"} : "'$dir'") . ' && ' if defined $dir;
+    }
+    return length $base ? "cd $base && " : '';
+}
+
+# 지워도 되는 리다이렉션(2>&1, >/dev/null 류)을 지웁니다.
+sub _strip_redir { my ($s) = @_; $s =~ s/\s*$SAFE_REDIR//g; $s }
+
+# 이 단위의 테스트 실행 명령인지 봅니다. 비교 전에 지워도 되는 리다이렉션을 지웁니다.
+# cd 대상(상대 경로는 cwd로 풂)은 <루트>/<기준 폴더>(기준 폴더가 없으면 루트)와 같아야 하고,
 # 기준 폴더가 있으면 cd가 꼭 있어야 합니다(테스트 명령은 기준 폴더에서 실행합니다).
 sub is_test_run {
-    my ($self, $state, $cwd, $unit, $cmd) = @_;
+    my ($self, $state, $root, $cwd, $unit, $cmd) = @_;
     my $test = $unit->{test};
     return 0 unless defined $test && length $test && defined $cmd;
-    return 0 unless $cmd =~ /^\s*(?:cd\s+($CD_DIR)\s*&&\s*)?\Q$test\E\s*;\s*echo\s+"?dev-flow-exit=\$\?"?\s*$/;
-    my $dir  = $1;
-    my $base = $self->base($state);
-    return length $base ? 0 : 1 unless defined $dir;
+    $test = _strip_redir($test);
+    $test =~ s/^\s+|\s+$//g;
+    return 0 unless _strip_redir($cmd) =~ /^\s*(?:cd\s+($CD_DIR)\s*&&\s*)?\Q$test\E\s*;\s*echo\s+"?dev-flow-exit=\$\?"?\s*$/;
+    my $dir = $1;
+    return length $self->base($state) ? 0 : 1 unless defined $dir;
     $dir =~ s/^(['"])(.*)\1$/$2/;
-    my $want = _abs($cwd, length $base ? $base : '.');
+    my $want = $self->test_dir($state, $root);
     my $got  = _abs($cwd, $dir);
     return (defined $want && defined $got && $want eq $got) ? 1 : 0;
 }
 
 sub unit_brief {
-    my ($self, $state, $unit) = @_;
+    my ($self, $state, $unit, $ctx) = @_;
     my $id = $unit->{id};
     my $text = "[dev-flow] 작업 단위 $id($unit->{kind})을 맡았습니다.\n"
         . '고칠 수 있는 파일: ' . $self->files_text($unit) . "\n"
         . "목록에 없는 파일이 필요하면 고치지 말고 메인 세션에 계획 수정을 요청합니다.\n";
     my $base = $self->base($state);
     $text .= "파일 목록과 테스트 명령은 기준 폴더(`$base`) 기준입니다.\n" if length $base;
-    $text .= "Bash는 읽기 전용 명령, 이 단위의 테스트 실행 명령, 준비 명령(" . join(', ', @{ $self->{sub_allow} })
-        . ")만 실행할 수 있습니다. 파일은 Write/Edit로 고칩니다.\n";
+    $text .= "Bash는 읽기 전용 명령, " . ($self->is_code($unit) ? '이 단위의 테스트 실행 명령, ' : '')
+        . '준비와 검사 명령(' . join(', ', @{ $self->{sub_allow} }) . ")만 실행할 수 있습니다. 파일은 Write/Edit로 고칩니다.\n";
     if ($self->is_code($unit)) {
-        my $run = $self->run_command($state, $unit);
+        my $run = $self->run_command($state, $unit, $ctx);
         $text .= <<"EOF";
 TDD 순서를 지킵니다. 훅이 단계마다 고칠 수 있는 파일을 정합니다.
 1. red: 테스트 파일만 고치고, 테스트를 실행해 실패를 확인합니다.
@@ -354,15 +408,15 @@ sub before_subagent_tool {
     my $unit = $self->agent_unit($state, $ctx->agent_id)
         or return $self->result->block('[dev-flow] 맡은 작업 단위가 없어 막았습니다. 먼저 `: dev-flow unit <단위>`를 실행해 맡은 단위를 알립니다.');
     my $tool = $ctx->tool_name;
-    return $self->check_subagent_edit($ctx, $state, $unit) if $PATH_TOOL{$tool};
-    return $self->check_subagent_bash($ctx, $state, $unit) if $tool eq 'Bash';
+    return $self->check_subagent_edit($ctx, $state, $unit, $flow) if $PATH_TOOL{$tool};
+    return $self->check_subagent_bash($ctx, $state, $unit, $flow) if $tool eq 'Bash';
     return undef;
 }
 
 sub check_subagent_edit {
-    my ($self, $ctx, $state, $unit) = @_;
+    my ($self, $ctx, $state, $unit, $flow) = @_;
     my $path = $ctx->tool_file_path;
-    my $file = $self->plan_file($state, $ctx->cwd, $path, $unit);
+    my $file = $self->plan_file($state, $self->root($ctx, $state, $flow), $ctx->cwd, $path, $unit);
     return $self->result->block('[dev-flow] `' . ($path // '(경로 없음)') . "`은 $unit->{id}의 파일 목록("
         . $self->files_text($unit) . ')에 없습니다. 계획에 없는 파일입니다. 메인 세션에 계획 수정을 요청합니다.')
         unless defined $file;
@@ -376,14 +430,16 @@ sub check_subagent_edit {
 }
 
 sub check_subagent_bash {
-    my ($self, $ctx, $state, $unit) = @_;
+    my ($self, $ctx, $state, $unit, $flow) = @_;
     my $cmd = $ctx->bash_command;
-    return undef if $self->is_test_run($state, $ctx->cwd, $unit, $cmd);
+    return undef if $self->is_test_run($state, $self->root($ctx, $state, $flow), $ctx->cwd, $unit, $cmd);
     return undef if $self->subagent_bash_ok($cmd);
-    my $red = $self->is_code($unit) && $self->tdd($state, $unit->{id})->stage eq 'red';
+    my $code = $self->is_code($unit);
+    my $red  = $code && $self->tdd($state, $unit->{id})->stage eq 'red';
+    # 문서와 설정 단위의 확인 방법(예: 읽어서 확인)은 명령이 아니므로 테스트 실행 명령 예를 보여 주지 않습니다.
+    my $run = $code ? '이 단위의 테스트 실행 명령(`' . ($unit->{test} ? $self->run_command($state, $unit, $ctx) : '없음') . '`), ' : '';
     return $self->result->block("[dev-flow] $unit->{id}: `$cmd`은 서브에이전트가 실행할 수 없는 명령입니다. "
-        . '실행할 수 있는 것: 읽기 전용 명령, 이 단위의 테스트 실행 명령(`' . ($unit->{test} ? $self->run_command($state, $unit) : '없음')
-        . '`), 준비 명령(' . join(', ', @{ $self->{sub_allow} }) . '). '
+        . "실행할 수 있는 것: 읽기 전용 명령, ${run}준비와 검사 명령(" . join(', ', @{ $self->{sub_allow} }) . '). '
         . '파일은 Write/Edit로 고칩니다. 꼭 필요한 명령이면 메인 세션에 요청합니다.'
         . ($red ? ' red 단계에서는 테스트를 쓰고 실행하는 일만 합니다.' : ''));
 }
@@ -395,7 +451,7 @@ sub subagent_bash_ok {
     return 0 unless defined $cmd && $cmd =~ /\S/;
     return 1 if $self->{bash}->is_read_only($cmd);
     return 0 if $cmd =~ /\$\(|`|[<>]\(/;
-    (my $plain = $cmd) =~ s/$SAFE_REDIR//g;
+    my $plain = _strip_redir($cmd);
     return 0 if $plain =~ /[<>]/;
     for my $seg (split /&&|\|\||[;|&\n]/, $plain) {
         (my $s = $seg) =~ s/^\s+|\s+$//g;
@@ -406,22 +462,27 @@ sub subagent_bash_ok {
     return 1;
 }
 
-# 고치려는 경로가 단위의 어느 파일인지 찾습니다. 정규화한 절대 경로가 cwd/<기준 폴더>/<계획 파일>
-# (기준 폴더가 없으면 cwd/<계획 파일>)과 정확히 같아야 합니다. 상대 경로는 cwd 기준으로 풉니다. 돌려주는 값: 계획 파일 또는 undef
+# 고치려는 경로가 단위의 어느 파일인지 찾습니다. 정규화한 절대 경로가 <루트>/<paths 항목>과 정확히 같아야 합니다.
+# paths(PlanFile이 기준 폴더와 합쳐 정규화한 루트 기준 경로, files와 같은 순서)가 없는 오래된 계획은
+# <루트>/<기준 폴더>/<계획 파일>과 비교합니다. 상대 경로는 cwd로 풉니다. 루트 바깥은 막습니다.
+# 돌려주는 값: 계획에 적은 파일(files 항목) 또는 undef
 sub plan_file {
-    my ($self, $state, $cwd, $path, $unit) = @_;
-    my $root = _abs($cwd, '.') // return undef;
+    my ($self, $state, $root, $cwd, $path, $unit) = @_;
+    $root = _abs(undef, $root // '') // return undef;
     my $p = _abs($cwd, $path) // return undef;
-    return undef unless index($p, "$root/") == 0;    # cwd 바깥
-    my $base = $self->base($state);
-    for my $f (@{ $unit->{files} // [] }) {
-        my $want = _abs($cwd, length $base ? "$base/$f" : $f);
-        return $f if defined $want && $p eq $want;
+    return undef unless index($p, $root eq '/' ? '/' : "$root/") == 0 && $p ne $root;    # 루트 바깥
+    my @files = @{ $unit->{files} // [] };
+    my $paths = $unit->{paths};
+    my @rel = (ref $paths eq 'ARRAY' && @$paths == @files) ? @$paths
+            : do { my $base = $self->base($state); map { length $base ? "$base/$_" : $_ } @files };
+    for my $i (0 .. $#files) {
+        my $want = _abs($root, $rel[$i]);
+        return $files[$i] if defined $want && $p eq $want;
     }
     return undef;
 }
 
-# cwd 기준으로 푼 정규화한 절대 경로입니다. "./", 겹친 "/", 끝의 "/"를 정리합니다.
+# cwd 기준으로 푼 정규화한 절대 경로입니다(절대 경로는 cwd 없이도 풂). "./", 겹친 "/", 끝의 "/"를 정리합니다.
 # ".."이 들어 있거나 cwd를 몰라 풀 수 없으면 undef입니다.
 sub _abs {
     my ($cwd, $p) = @_;
@@ -443,11 +504,12 @@ sub after_bash {
     my ($self, $ctx, $state, $flow) = @_;
     return undef unless $ctx->is_subagent;
     my $unit = $self->agent_unit($state, $ctx->agent_id) or return undef;
-    return undef unless $self->is_code($unit) && $self->is_test_run($state, $ctx->cwd, $unit, $ctx->bash_command);
+    return undef unless $self->is_code($unit)
+        && $self->is_test_run($state, $self->root($ctx, $state, $flow), $ctx->cwd, $unit, $ctx->bash_command);
     my $r = $self->result;
     my $code = $self->exit_code($ctx);
     return $r->add_context('[dev-flow] 테스트 결과에서 `dev-flow-exit=숫자`를 찾지 못해 기록하지 않았습니다. '
-        . '출력(stdout)의 마지막 줄이 이 줄이어야 합니다. 테스트는 `' . $self->run_command($state, $unit) . '`로 다시 실행합니다.')
+        . '출력(stdout)의 마지막 줄이 이 줄이어야 합니다. 테스트는 `' . $self->run_command($state, $unit, $ctx) . '`로 다시 실행합니다.')
         unless defined $code;
     my $tdd = $self->tdd($state, $unit->{id});
     my $msg = $tdd->record_run($code);
@@ -581,8 +643,7 @@ sub enter {
 # ---- 서브에이전트 시작과 끝 ----
 sub on_subagent_start {
     my ($self, $ctx, $state, $flow) = @_;
-    my $base = $self->base($state);
-    my $run = (length $base ? "cd $base && " : '') . '<단위 테스트 명령>; echo "dev-flow-exit=$?"';
+    my $run = $self->cd_prefix($state, $ctx) . '<단위 테스트 명령>; echo "dev-flow-exit=$?"';
     return $self->result->add_context(<<"EOF");
 [dev-flow] 지금은 구현 단계입니다. 작업 단위를 맡았으면 가장 먼저 Bash로 `: dev-flow unit <단위>`를 실행합니다. 훅이 고칠 수 있는 파일과 지금 단계를 알려 줍니다.
 코드 단위는 TDD 순서를 지킵니다: red(테스트 파일만 고치고 실행해 실패 확인) → green(구현 파일만 고쳐 통과) → refactor(정리 뒤 다시 통과).
