@@ -67,9 +67,9 @@ sub rules {
 2. 빈칸(일부, 없음)에서 모호 지점을 찾아 기록합니다: `: dev-flow point "지점" 영향=1~3 불확실성=1~3 가정="Claude가 정한 답"`
    - 영향: 잘못 골랐을 때 다시 만드는 비용. 불확실성: 요청과 맥락만으로 답을 추론하기 어려운 정도.
    - 곱이 $ask 이상이면 질문하고, 미만이면 가정으로 기록합니다(가정= 필수).
-3. 질문 창은 글이 많으면 읽기 어렵습니다. 왜 정해야 하는지, 선택지마다 어떻게 되는지는 본문에 번호를 붙여 자세히 쓰고, AskUserQuestion은 짧게 묻습니다. 한 번에 4개까지 묻고, 추천안을 첫 선택지에 두고 label 끝에 "$mark"을 붙이고, description은 한 줄로 씁니다.
+3. 왜 정해야 하는지, 선택지마다 어떻게 되는지는 본문에 번호를 붙여 자세히 씁니다. 다만 질문 창이 열리면 본문이 보이지 않으므로, 질문 창만 보고도 고를 수 있게 질문 문장에 선택지별 결과를 한 줄씩 넣고 description도 한 줄로 씁니다. 한 번에 4개까지 묻고, 추천안을 첫 선택지에 두고 label 끝에 "$mark"을 붙입니다.
 4. 답을 받으면 분류표를 다시 기록해 모호도를 갱신합니다.
-5. 가정이 있으면 가정 내용을 본문에 번호를 붙여 모두 적고, header "$ah"으로 짧게 확인받습니다. 질문 문장에는 지점 이름만 적습니다. 선택지는 "${ay}요 $mark"와 "고칠 가정 있어요"입니다.
+5. 가정이 있으면 가정 내용을 본문에 번호를 붙여 모두 적고, header "$ah"으로 확인받습니다. 질문 창이 열리면 본문이 보이지 않으므로, 질문 문장에도 가정을 한 줄에 하나씩 `번호. 지점: 가정` 꼴로 모두 적습니다. 선택지는 "${ay}요 $mark"와 "고칠 가정 있어요"입니다.
 6. 모호도가 $max 이하이고 가정을 확인받았으면 header "$eh"로 묻습니다. 선택지는 "$ey $mark"와 "$em"입니다. 모호도가 ${max}를 넘는데 사용자가 끝내려 하면 "$ef" 선택지를 줍니다.
 7. 사용자가 "$ey"를 고르기 전에는 파일 수정, 쓰기 에이전트 호출, 브랜치 생성이 막힙니다.
 EOF
@@ -129,6 +129,13 @@ sub signal {
     return undef;
 }
 
+# 질문 문장의 한 줄에 "지점: 가정" 꼴로 가정 내용이 적혀 있는지 봅니다.
+# 지점 이름 뒤에 공백이나 닫는 따옴표가 와도 되고, 콜론은 전각(：)도 받습니다. 콜론 뒤에는 내용이 있어야 합니다.
+sub states_assumption {
+    my ($self, $question, $name) = @_;
+    return scalar grep { /\Q$name\E[\s"'”’」』`]*[:：]\s*\S/ } split /\n/, $question // '';
+}
+
 # ---- 도구 실행 전 ----
 sub before_tool {
     my ($self, $ctx, $state, $flow) = @_;
@@ -144,9 +151,9 @@ sub before_tool {
                 push @p, map { "인터뷰 종료 전 확인: $_" } @b;
             }
             elsif ($h eq ASSUME_HEADER) {
-                my $text = join ' ', $q->{question} // '', map { $_->{description} // '' } @{ $q->{options} // [] };
-                my @missing = grep { index($text, $_->{text}) < 0 } $self->assumptions($d);
-                push @p, '가정 확인 질문에 다음 지점의 이름을 적어 주세요(가정 내용은 본문에 씁니다): ' . join(', ', map { "\"$_->{text}\"" } @missing)
+                my @missing = grep { !$self->states_assumption($q->{question}, $_->{text}) } $self->assumptions($d);
+                push @p, '가정 확인 질문 창에 다음 가정의 내용을 `지점: 가정` 꼴로 적어 주세요(질문 창이 열리면 본문이 보이지 않습니다): '
+                    . join(', ', map { "\"$_->{text}\"" } @missing)
                     if @missing;
             }
         }

@@ -46,6 +46,18 @@ is run_hook($home, 'Stop', { last_assistant_message => '정해 주세요.', stop
 is run_hook($home, 'Stop', { last_assistant_message => '설정을 바꿨습니다.' })->{out}, '', '결정 문장이 없으면 통과';
 like run_hook($home, 'UserPromptSubmit', {})->{out}, qr/\[결정 질문\]/, '요청마다 한 줄 지침';
 
+# ---- 질문 창만 봐도 고를 수 있게 하는 안내 ----
+my $ups  = run_hook($home, 'UserPromptSubmit', {})->{out};
+my $stop = run_hook($home, 'Stop', { last_assistant_message => "작업을 마쳤습니다.\n\n적용 범위를 정해 주세요." })->{json}{reason};
+for ([ '요청마다 지침', $ups ], [ '다시 묻는 안내', $stop ]) {
+    my ($name, $text) = @$_;
+    like $text, qr/질문 창이 열리면 본문이 보이지 않/, "$name: 질문 창이 열리면 본문이 가려진다고 알림";
+    like $text, qr/선택지별 결과를 한 줄씩/, "$name: 질문에 선택지별 결과를 한 줄씩 넣게 함";
+    like $text, qr/description도 한 줄로/, "$name: 선택지 설명도 한 줄로 쓰게 함";
+    like $text, qr/\(추천\)/, "$name: 추천안 표시 규칙은 그대로";
+    unlike $text, qr/질문 창은 짧게/, "$name: 질문 창은 짧게 묻는다는 옛 문구가 없음";
+}
+
 # ---- last_assistant_message가 없을 때는 트랜스크립트에서 읽음 ----
 my $dir = tempdir(CLEANUP => 1);
 my $tp = "$dir/t.jsonl";

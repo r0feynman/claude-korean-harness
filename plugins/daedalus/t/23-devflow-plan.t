@@ -160,6 +160,9 @@ my $g = run_hook($home, 'UserPromptSubmit', { prompt_id => 'p2' })->{out};
 like $g, qr/구현 계획 단계/, 'plan 단계 안내';
 like $g, qr/요구사항: 알림/, '제목 표시';
 like $g, qr/계획 승인/, '승인 질문 안내';
+like $g, qr/진행 순서를 쉬운 말로 요약한 표를 본문에 보여 줍니다/, '진행 순서 표는 본문에 보여 준다고 안내';
+like $g, qr/질문 창이 열리면 본문이 가려지므로, 질문 문장에도 단위마다 한 줄씩 `단위: 하는 일` 꼴로 요약을 넣습니다/,
+    '질문 창에도 단위마다 한 줄 요약을 넣으라고 안내';
 
 # ---- plan 단계의 메인 세션 규칙 ----
 $r = pre({ tool_name => 'Agent', tool_input => { subagent_type => 'general-purpose' } });
@@ -211,7 +214,11 @@ like post(': dev-flow plan docs/plans/none.md'), qr/읽지 못했습니다|없�
 ok !state()->{plan}, '없는 파일도 저장하지 않음';
 
 # 계획 없이 승인하면 넘어가지 않음
-my @approve = [PLAN_HEADER, '이 순서로 진행할까요?', [['승인 (추천)', '구현을 시작합니다.'], ['고칠 부분 있어요', '계획서를 고칩니다.']]];
+my @approve = [PLAN_HEADER, "이 순서로 진행할까요?\nU1: A 모듈을 만듭니다.\nU2: B 모듈을 만듭니다.\nU3: 두 모듈을 잇습니다.\nU4: README를 고칩니다.",
+    [['승인 (추천)', '구현을 시작합니다.'], ['고칠 부분 있어요', '계획서를 고칩니다.']]];
+sub ask_pre { pre(ask_input(@_)) }
+my $opts = [['승인 (추천)', '구현을 시작합니다.'], ['고칠 부분 있어요', '계획서를 고칩니다.']];
+is ask_pre([PLAN_HEADER, '이 순서로 진행할까요?', $opts])->{code}, 0, '검사한 계획이 없으면 승인 질문을 막지 않음';
 $r = run_hook($home, 'PostToolUse', answered_input({ $approve[0][1] => '승인 (추천)' }, @approve));
 like ctx_of($r), qr/plan <경로>|plan 신호/, '계획 없이 승인하면 plan 신호를 먼저 보내라고 안내';
 is state()->{phase}, 'plan', '계획 없이 승인해도 plan 단계 유지';
@@ -233,6 +240,24 @@ like $msg, qr/검사를 통과/, '통과를 알림';
 like $msg, qr/U1, U2/, '진행 순서에 병렬 단위를 함께 보여 줌';
 like $msg, qr/U3.*U4/s, '직렬 단위 순서';
 like $msg, qr/계획 승인/, '승인 질문 방법 안내';
+like $msg, qr/진행 순서를 쉬운 말로 요약한 표를 본문에 보여 줍니다/, '통과 안내: 진행 순서 표는 본문에 보여 줌';
+like $msg, qr/질문 창이 열리면 본문이 가려지므로, 질문 문장에도 단위마다 한 줄씩 `단위: 하는 일` 꼴로 요약을 넣습니다/,
+    '통과 안내: 질문 창에도 단위마다 한 줄 요약을 넣으라고 안내';
+
+# 승인 질문의 질문 문장에 모든 단위 이름이 있어야 함
+$r = ask_pre([PLAN_HEADER, "이 순서로 진행할까요?\nU1: A 모듈\nU2: B 모듈", $opts]);
+is $r->{code}, 2, '단위 이름이 빠진 승인 질문은 막음';
+like $r->{err}, qr/U3, U4/, '빠진 단위 이름을 알림';
+unlike $r->{err}, qr/U1|U2/, '들어 있는 단위 이름은 빠졌다고 하지 않음';
+like $r->{err}, qr/질문 창이 열리면 본문이 가려지므로/, '본문이 가려진다는 이유를 알림';
+like $r->{err}, qr/`단위: 하는 일`/, '단위마다 한 줄 요약을 넣으라고 알림';
+$r = ask_pre([PLAN_HEADER, '이 순서로 진행할까요?', [['승인 (추천)', 'U1 U2 U3 U4를 진행합니다.'], ['고칠 부분 있어요', '계획서를 고칩니다.']]]);
+is $r->{code}, 2, '선택지 설명에만 단위 이름이 있으면 막음(질문 문장에 있어야 함)';
+is ask_pre($approve[0])->{code}, 0, '모든 단위 이름이 있는 승인 질문은 통과';
+is ask_pre(['다른 질문', '어느 쪽으로 할까요? 하나를 골라 주세요.', $opts])->{code}, 0, '다른 header 질문은 단위 이름을 검사하지 않음';
+$r = ask_pre(['다른 질문', '어느 쪽으로 할까요? 하나를 골라 주세요.', $opts], [PLAN_HEADER, '진행할까요? U1, U2', $opts]);
+is $r->{code}, 2, '여러 질문 가운데 승인 질문만 검사해 막음';
+like $r->{err}, qr/U3, U4/, '여러 질문 가운데 승인 질문의 빠진 단위를 알림';
 my $plan = state()->{plan};
 ok $plan, '통과한 계획은 상태에 저장';
 is $plan->{path}, "$work/docs/plans/good.md", '경로는 cwd 기준으로 바꿔 저장';
@@ -369,6 +394,25 @@ subtest 'git 저장소가 아니면 그때의 cwd가 루트' => sub {
     write_plan('p.md', $small_plan);
     like post(': dev-flow plan docs/plans/p.md'), qr/검사를 통과/, '계획 통과';
     is state()->{plan}{root}, "$plain/sub", 'plan.root는 그때의 cwd';
+};
+
+# ---- 승인 질문의 단위 이름은 낱말 단위로 찾음 ----
+subtest '승인 질문의 단위 이름 경계(E1과 E10)' => sub {
+    local $home = new_home();
+    local $work = tempdir(CLEANUP => 1);
+    to_plan_phase();
+    make_path("$work/docs/plans");
+    write_plan('e.md', "전체 테스트: `make test`\n\n| 단위 | 종류 | 선행 | 파일 | 테스트 |\n|---|---|---|---|---|\n"
+        . "| E1 | 코드 | - | a.c, t/a.t | make t1 |\n| E10 | 코드 | - | b.c, t/b.t | make t2 |\n");
+    like post(': dev-flow plan docs/plans/e.md'), qr/검사를 통과/, '계획 통과';
+    my $r = ask_pre([PLAN_HEADER, "진행할까요?\nE10: B를 만듭니다.", $opts]);
+    is $r->{code}, 2, 'E10만 있으면 E1이 빠졌다고 막음';
+    like $r->{err}, qr/다음 단위가 없습니다: E1\./, '빠진 단위 E1을 알림';
+    $r = ask_pre([PLAN_HEADER, "진행할까요?\nE1x: A를 만듭니다.\nE10: B를 만듭니다.", $opts]);
+    is $r->{code}, 2, '다른 낱말(E1x) 안의 E1도 인정하지 않음';
+    is ask_pre([PLAN_HEADER, "진행할까요?\nE1: A를 만듭니다.\nE10: B를 만듭니다.", $opts])->{code}, 0, 'E1과 E10이 모두 있으면 통과';
+    is ask_pre([PLAN_HEADER, "진행할까요? (E1)은 A, E10은 B를 만듭니다.", $opts])->{code}, 0, '괄호나 한글 조사가 붙어도 단위 이름으로 인정';
+    is sub_pre({ %{ ask_input([PLAN_HEADER, '진행할까요?', $opts]) } })->{code}, 2, '서브에이전트의 승인 질문도 같은 기준으로 검사';
 };
 
 # ---- 구현 중 계획 단계로 돌아온 뒤 서브에이전트가 멈추면 단위를 풂 ----

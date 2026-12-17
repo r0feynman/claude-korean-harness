@@ -5,6 +5,8 @@ package Harness::DevFlow::Phase::Plan;
 #              저장소 루트(git 최상위 폴더, git 저장소가 아니면 그때의 cwd)를 plan.root에 함께 저장합니다.
 #   "계획 승인" 질문의 답이 "승인", "승인 (추천)", "승인(추천)" 가운데 하나와 같고(앞뒤 공백 무시), 계획서가 검사 뒤에
 #   바뀌지 않았으면 구현 단계(implement)로 넘어갑니다. 승인이 아닌 답을 받으면 저장된 계획을 지웁니다.
+#   "계획 승인" 질문을 묻기 전에, 검사한 계획이 있으면 질문 문장에 모든 단위 이름이 낱말 단위로 있는지 봅니다.
+#   질문 창이 열리면 본문이 가려지므로, 빠진 단위가 있으면 질문 창에 단위마다 한 줄 요약을 넣으라고 막습니다.
 #   메인 세션과 서브에이전트 모두 MainPolicy가 허용한 경로(기본 *.md)와 Bash만 쓸 수 있고, 쓰기 에이전트는 부를 수 없습니다.
 #   경로는 저장소 루트 기준으로 판정합니다(plan.root, 아직 없으면 지금 cwd로 구한 루트). 도구의 상대 경로는 cwd로 풉니다.
 #   계획서 폴더를 만드는 `mkdir -p <폴더>`는 대상이 모두 루트의 docs 아래이거나 main_allow 경로의 폴더 부분일 때만 허용합니다.
@@ -32,9 +34,17 @@ sub init {
 
 sub policy { $_[0]{policy} }
 
+# 승인 질문을 묻는 방법: 규칙 8번과 plan 신호 통과 안내에 함께 씁니다.
+sub how_to_approve {
+    my ($h, $y, $n, $mark) = (PLAN_HEADER, PLAN_YES, PLAN_NO, RECOMMEND_MARK);
+    return "사용자에게 진행 순서를 쉬운 말로 요약한 표를 본문에 보여 줍니다. "
+        . "질문 창이 열리면 본문이 가려지므로, 질문 문장에도 단위마다 한 줄씩 `단위: 하는 일` 꼴로 요약을 넣습니다. "
+        . "그다음 AskUserQuestion header \"$h\"으로 묻습니다. 선택지는 \"$y $mark\"와 \"$n\"입니다.";
+}
+
 sub rules {
     my ($self) = @_;
-    my ($h, $y, $n, $mark) = (PLAN_HEADER, PLAN_YES, PLAN_NO, RECOMMEND_MARK);
+    my $approve = how_to_approve();
     return <<"EOF";
 이 단계에서 구현 계획서를 씁니다.
 1. 계획서를 저장소 루트의 `docs/plans/<날짜>-<짧은 제목>.md`에 씁니다.
@@ -46,7 +56,8 @@ sub rules {
 5. 선행으로 직렬과 병렬을 표시합니다. 선행 관계로 이어지지 않는 단위끼리는 같은 파일을 고치면 안 됩니다.
 6. 테스트 환경이 없는 프로젝트는 첫 단위로 테스트 환경을 만듭니다.
 7. 다 쓰면 Bash로 `: dev-flow plan <경로>`를 실행합니다. 훅이 계획서를 검사해 결과를 알려 줍니다.
-8. 검사를 통과하면 사용자에게 진행 순서를 쉬운 말로 요약한 표를 보여 주고, AskUserQuestion header "$h"으로 묻습니다. 선택지는 "$y $mark"와 "$n"입니다.
+8. 검사를 통과하면 $approve
+   승인 질문의 질문 문장에 계획의 단위 이름이 하나라도 빠지면 훅이 막습니다.
    검사 뒤에 계획서를 고쳤다면 승인받기 전에 다시 `: dev-flow plan <경로>`로 검사받습니다.
 9. 계획 단계에서는 계획서와 문서만 고칠 수 있고, 구현 에이전트(쓰기 에이전트)는 부를 수 없습니다. 서브에이전트도 같습니다.
    계획서 폴더가 없으면 `mkdir -p docs/plans`로 만듭니다. 하위 폴더에 있으면 루트의 절대 경로로 만듭니다(`mkdir -p <루트>/docs/plans`).
@@ -69,6 +80,7 @@ sub guidance {
 # ---- 도구 실행 전 ----
 sub before_tool {
     my ($self, $ctx, $state, $flow) = @_;
+    return $self->check_approval_question($ctx, $state) if $ctx->tool_name eq 'AskUserQuestion';
     return undef unless $self->is_mutating($ctx);
     my $t = $ctx->tool_name;
     if ($t eq 'Agent' || $t eq 'Task') {
@@ -80,6 +92,24 @@ sub before_tool {
     my ($ok, $why) = $self->policy->check_at($ctx, $root);
     return undef if $ok;
     return $self->result->block("[dev-flow] 계획 단계라서 막았습니다. $why 계획 단계에서는 계획서와 문서만 고칠 수 있습니다.");
+}
+
+# "계획 승인" 질문의 질문 문장에 검사한 계획의 단위 이름이 모두 낱말 단위로 있어야 합니다(E1이 E10 안에서 맞지 않게).
+# 질문 창이 열리면 본문이 가려지므로 사용자가 질문 창만 보고 승인할 수 있게 합니다. 검사한 계획이 없으면 막지 않습니다.
+sub check_approval_question {
+    my ($self, $ctx, $state) = @_;
+    my $p = $state->get('plan');
+    return undef unless ref $p eq 'HASH' && ref $p->{units} eq 'ARRAY' && @{ $p->{units} };
+    my @ids = grep { defined && length } map { ref $_ eq 'HASH' ? $_->{id} : undef } @{ $p->{units} };
+    for my $q (grep { ref $_ eq 'HASH' && ($_->{header} // '') eq PLAN_HEADER } $ctx->questions) {
+        my $text = $q->{question} // '';
+        my @missing = grep { $text !~ /(?<![A-Za-z0-9_-])\Q$_\E(?![A-Za-z0-9_-])/ } @ids;
+        next unless @missing;
+        return $self->result->block("[dev-flow] \"" . PLAN_HEADER . "\" 질문의 질문 문장에 다음 단위가 없습니다: "
+            . join(', ', @missing) . ". 질문 창이 열리면 본문이 가려지므로, 질문 문장에 단위마다 한 줄씩 "
+            . "`단위: 하는 일` 꼴로 요약을 넣어 다시 물어 주세요.");
+    }
+    return undef;
 }
 
 # 서브에이전트(조사용으로 부른 읽기 전용 에이전트 등)도 메인 세션과 같은 기준으로 판정합니다.
@@ -204,11 +234,10 @@ sub signal {
 
     $state->set(plan => { path => $path, units => $plan->{units}, full_test => $plan->{full_test},
         base => $plan->{base}, root => $self->repo_root($ctx->cwd), md5 => _md5($text), approved => 0 });
-    my ($h, $y, $n, $mark) = (PLAN_HEADER, PLAN_YES, PLAN_NO, RECOMMEND_MARK);
     return $r->add_context("[dev-flow] 계획서가 검사를 통과했습니다: $path\n진행 순서:\n"
         . $self->order_text($plan)
         . "\n전체 테스트: $plan->{full_test}\n"
-        . "사용자에게 진행 순서를 쉬운 말로 요약한 표를 보여 주고, AskUserQuestion header \"$h\"으로 묻습니다. 선택지는 \"$y $mark\"와 \"$n\"입니다.");
+        . how_to_approve());
 }
 
 # 진행 순서: 선행 깊이마다 한 줄. 같은 줄의 단위는 동시에 진행할 수 있습니다.

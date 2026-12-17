@@ -48,11 +48,17 @@ like run_hook($home, 'PostToolUse', { tool_name => 'Bash', tool_input => { comma
 is run_hook($home, 'PreToolUse', { %$write, prompt_id => 'p2' })->{code}, 2, 'confirm 단계에서는 수정을 막음';
 is run_hook($home, 'PreToolUse', { tool_name => 'Agent', tool_input => {}, prompt_id => 'p2' })->{code}, 2, 'confirm 단계에서는 에이전트도 막음';
 is run_hook($home, 'PreToolUse', { %$bash_ro, prompt_id => 'p2' })->{code}, 0, 'confirm 단계에서도 읽기는 허용';
-like run_hook($home, 'UserPromptSubmit', { prompt_id => 'p3' })->{out}, qr/이해 확인 단계/, 'confirm 단계 안내';
+my $confirm_guide = run_hook($home, 'UserPromptSubmit', { prompt_id => 'p3' })->{out};
+like $confirm_guide, qr/이해 확인 단계/, 'confirm 단계 안내';
+like $confirm_guide, qr/이렇게 이해했습니다/, '이해한 내용을 본문에 쓰라는 안내는 그대로';
+like $confirm_guide, qr/질문 창이 열리면 본문이 보이지 않/, '질문 창이 본문을 가린다고 안내';
+like $confirm_guide, qr/이렇게 이해했습니다\. 맞나요\?/, '질문 문장을 이해 요약으로 시작하라고 안내';
+unlike $confirm_guide, qr/화면에 적은 이해가 맞나요\?"? 정도로 짧게/, '짧게만 물으라는 옛 문구는 없음';
 
 my $q = $confirm[0][1];
 $r = run_hook($home, 'PostToolUse', answered_input({ $q => '고칠 부분 있어요' }, @confirm));
 like $r->{json}{hookSpecificOutput}{additionalContext}, qr/다시 이해한 내용을 본문에/, '고칠 부분이 있으면 다시 이해해 본문에 쓰라고 안내';
+like $r->{json}{hookSpecificOutput}{additionalContext}, qr/요약을 질문 창에/, '다시 물을 때도 요약을 질문 창에 넣으라고 안내';
 is phase(), 'confirm', '여전히 confirm 단계';
 $r = run_hook($home, 'PostToolUse', answered_input({ $q => '맞아요' }, @confirm));
 like $r->{json}{hookSpecificOutput}{additionalContext}, qr/바로 인터뷰를 시작/, '맞아요를 고르면 묻지 않고 바로 인터뷰 시작';
