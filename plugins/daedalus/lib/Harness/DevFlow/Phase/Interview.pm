@@ -69,7 +69,7 @@ sub rules {
    - 곱이 $ask 이상이면 질문하고, 미만이면 가정으로 기록합니다(가정= 필수).
 3. 왜 정해야 하는지, 선택지마다 어떻게 되는지는 본문에 번호를 붙여 자세히 씁니다. 다만 질문 창이 열리면 본문이 보이지 않으므로, 질문 창만 보고도 고를 수 있게 질문 문장에 선택지별 결과를 한 줄씩 넣고 description도 한 줄로 씁니다. 한 번에 4개까지 묻고, 추천안을 첫 선택지에 두고 label 끝에 "$mark"을 붙입니다.
 4. 답을 받으면 분류표를 다시 기록해 모호도를 갱신합니다.
-5. 가정이 있으면 가정 내용을 본문에 번호를 붙여 모두 적고, header "$ah"으로 확인받습니다. 질문 창이 열리면 본문이 보이지 않으므로, 질문 문장에도 가정을 한 줄에 하나씩 `번호. 지점: 가정` 꼴로 모두 적습니다. 선택지는 "${ay}요 $mark"와 "고칠 가정 있어요"입니다.
+5. 가정이 있으면 가정 내용을 본문에 번호를 붙여 모두 적고, header "$ah"으로 확인받습니다. 질문 창이 열리면 본문이 보이지 않으므로, 질문 문장에도 가정을 한 줄에 하나씩 `번호. 지점: 가정` 꼴로 모두 적습니다. 지점 이름 뒤에는 콜론(:)을 붙이고, 화살표나 줄표만 쓰면 훅이 막습니다. 선택지는 "${ay}요 $mark"와 "고칠 가정 있어요"입니다.
 6. 모호도가 $max 이하이고 가정을 확인받았으면 header "$eh"로 묻습니다. 선택지는 "$ey $mark"와 "$em"입니다. 모호도가 ${max}를 넘는데 사용자가 끝내려 하면 "$ef" 선택지를 줍니다.
 7. 사용자가 "$ey"를 고르기 전에는 파일 수정, 쓰기 에이전트 호출, 브랜치 생성이 막힙니다.
 EOF
@@ -130,10 +130,18 @@ sub signal {
 }
 
 # 질문 문장의 한 줄에 "지점: 가정" 꼴로 가정 내용이 적혀 있는지 봅니다.
-# 지점 이름 뒤에 공백이나 닫는 따옴표가 와도 되고, 콜론은 전각(：)도 받습니다. 콜론 뒤에는 내용이 있어야 합니다.
+# 지점 이름 바로 앞 글자는 글자나 숫자가 아니어야 합니다("자동끄기 설정"의 "끄기 설정"은 인정하지 않음).
+# 이름 뒤 같은 줄에서 콜론이 아닌 글자 20자 안에 콜론(전각 ： 포함)이 와야 하고, 콜론 뒤에는 내용이 있어야 합니다.
+# 그래서 "**지점**:", "지점(설명):", "지점은:", "《지점》:"은 인정하고, 콜론 없이 화살표나 줄표만 쓴 줄은 인정하지 않습니다.
+# @all은 모든 지점 이름입니다. 이 지점 이름을 품은 더 긴 다른 지점 이름은 먼저 같은 길이의 공백으로 가린 뒤 찾습니다.
+# 그래서 "방식"과 "로그인 방식"이 함께 있으면 "로그인 방식: 이메일" 줄은 "로그인 방식"만 인정합니다.
 sub states_assumption {
-    my ($self, $question, $name) = @_;
-    return scalar grep { /\Q$name\E[\s"'”’」』`]*[:：]\s*\S/ } split /\n/, $question // '';
+    my ($self, $question, $name, @all) = @_;
+    my $text = $question // '';
+    for my $long (sort { length $b <=> length $a } grep { length $_ > length $name && index($_, $name) >= 0 } @all) {
+        $text =~ s/\Q$long\E/' ' x length $long/ge;
+    }
+    return scalar grep { /(?<![\p{L}\p{N}])\Q$name\E[^\n:：]{0,20}[:：]\s*\S/ } split /\n/, $text;
 }
 
 # ---- 도구 실행 전 ----
@@ -143,19 +151,28 @@ sub before_tool {
         my $d = $self->data($state);
         my @q = $ctx->questions;
         my @p = $self->{check}->problems(@q);
+        my @assume_text;    # 같은 header의 질문이 여럿이면 질문 문장을 합쳐 한 번에 검사합니다.
         for my $q (@q) {
+            next unless ref $q eq 'HASH';
             my $h = $q->{header} // '';
             if ($h eq END_HEADER) {
-                my $has_force = grep { index($_->{label} // '', END_FORCE) == 0 } @{ $q->{options} // [] };
+                my $has_force = grep { ref $_ eq 'HASH' && index($_->{label} // '', END_FORCE) == 0 }
+                    ref $q->{options} eq 'ARRAY' ? @{ $q->{options} } : ();
                 my @b = $self->end_blockers($d, forced => $has_force);
                 push @p, map { "인터뷰 종료 전 확인: $_" } @b;
             }
             elsif ($h eq ASSUME_HEADER) {
-                my @missing = grep { !$self->states_assumption($q->{question}, $_->{text}) } $self->assumptions($d);
-                push @p, '가정 확인 질문 창에 다음 가정의 내용을 `지점: 가정` 꼴로 적어 주세요(질문 창이 열리면 본문이 보이지 않습니다): '
-                    . join(', ', map { "\"$_->{text}\"" } @missing)
-                    if @missing;
+                push @assume_text, $q->{question} // '';
             }
+        }
+        if (@assume_text) {
+            my $text = join "\n", @assume_text;
+            my @names = grep { defined } map { ref $_ eq 'HASH' ? $_->{text} : undef } @{ $d->{points} // [] };
+            my @missing = grep { !$self->states_assumption($text, $_->{text}, @names) } $self->assumptions($d);
+            push @p, '가정 확인 질문 창에 다음 가정의 내용을 한 줄에 하나씩 `지점: 가정` 꼴로 적어 주세요. '
+                . '지점 이름 뒤에는 콜론(:)을 붙이고, 화살표나 줄표만으로는 인정하지 않습니다(질문 창이 열리면 본문이 보이지 않습니다): '
+                . join(', ', map { "\"$_->{text}\"" } @missing)
+                if @missing;
         }
         return undef unless @p;
         return $self->result->block("[dev-flow] 질문을 보완한 뒤 다시 물어 주세요.\n" . join "\n", map { "- $_" } @p);

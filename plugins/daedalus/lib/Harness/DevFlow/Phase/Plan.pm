@@ -7,6 +7,7 @@ package Harness::DevFlow::Phase::Plan;
 #   바뀌지 않았으면 구현 단계(implement)로 넘어갑니다. 승인이 아닌 답을 받으면 저장된 계획을 지웁니다.
 #   "계획 승인" 질문을 묻기 전에, 검사한 계획이 있으면 질문 문장에 모든 단위 이름이 낱말 단위로 있는지 봅니다.
 #   질문 창이 열리면 본문이 가려지므로, 빠진 단위가 있으면 질문 창에 단위마다 한 줄 요약을 넣으라고 막습니다.
+#   그 전에 계획서가 검사 뒤에 바뀌었거나 읽을 수 없으면 다시 검사받으라고 막습니다.
 #   메인 세션과 서브에이전트 모두 MainPolicy가 허용한 경로(기본 *.md)와 Bash만 쓸 수 있고, 쓰기 에이전트는 부를 수 없습니다.
 #   경로는 저장소 루트 기준으로 판정합니다(plan.root, 아직 없으면 지금 cwd로 구한 루트). 도구의 상대 경로는 cwd로 풉니다.
 #   계획서 폴더를 만드는 `mkdir -p <폴더>`는 대상이 모두 루트의 docs 아래이거나 main_allow 경로의 폴더 부분일 때만 허용합니다.
@@ -95,21 +96,36 @@ sub before_tool {
 }
 
 # "계획 승인" 질문의 질문 문장에 검사한 계획의 단위 이름이 모두 낱말 단위로 있어야 합니다(E1이 E10 안에서 맞지 않게).
+# 단위 이름은 대소문자를 가리지 않습니다. "E1-E3" 같은 범위 표기는 단위 이름으로 인정하지 않습니다.
+# 승인 질문이 여럿이면 질문 문장을 합쳐 한 번에 검사합니다.
 # 질문 창이 열리면 본문이 가려지므로 사용자가 질문 창만 보고 승인할 수 있게 합니다. 검사한 계획이 없으면 막지 않습니다.
+# 단위를 보기 전에, 계획서가 검사 뒤에 바뀌었거나 읽을 수 없으면 다시 검사받으라고 막습니다(승인 답을 받을 때와 같은 기준).
 sub check_approval_question {
     my ($self, $ctx, $state) = @_;
     my $p = $state->get('plan');
     return undef unless ref $p eq 'HASH' && ref $p->{units} eq 'ARRAY' && @{ $p->{units} };
-    my @ids = grep { defined && length } map { ref $_ eq 'HASH' ? $_->{id} : undef } @{ $p->{units} };
-    for my $q (grep { ref $_ eq 'HASH' && ($_->{header} // '') eq PLAN_HEADER } $ctx->questions) {
-        my $text = $q->{question} // '';
-        my @missing = grep { $text !~ /(?<![A-Za-z0-9_-])\Q$_\E(?![A-Za-z0-9_-])/ } @ids;
-        next unless @missing;
-        return $self->result->block("[dev-flow] \"" . PLAN_HEADER . "\" 질문의 질문 문장에 다음 단위가 없습니다: "
-            . join(', ', @missing) . ". 질문 창이 열리면 본문이 가려지므로, 질문 문장에 단위마다 한 줄씩 "
-            . "`단위: 하는 일` 꼴로 요약을 넣어 다시 물어 주세요.");
+    my @qs = grep { ref $_ eq 'HASH' && ($_->{header} // '') eq PLAN_HEADER } $ctx->questions;
+    return undef unless @qs;
+    if (!$self->plan_unchanged($p)) {
+        my $path = defined $p->{path} && length $p->{path} ? $p->{path} : '<경로>';
+        return $self->result->block("[dev-flow] 계획서가 검사 뒤에 바뀌었습니다(또는 읽을 수 없습니다). "
+            . "\"" . PLAN_HEADER . "\" 질문을 묻기 전에 먼저 `: dev-flow plan $path`로 다시 검사받습니다.");
     }
-    return undef;
+    my $text = join "\n", map { $_->{question} // '' } @qs;
+    my @ids = grep { defined && length } map { ref $_ eq 'HASH' ? $_->{id} : undef } @{ $p->{units} };
+    my @missing = grep { $text !~ /(?<![A-Za-z0-9_-])\Q$_\E(?![A-Za-z0-9_-])/i } @ids;
+    return undef unless @missing;
+    return $self->result->block("[dev-flow] \"" . PLAN_HEADER . "\" 질문의 질문 문장에 다음 단위가 없습니다: "
+        . join(', ', @missing) . ". 질문 창이 열리면 본문이 가려지므로, 질문 문장에 단위마다 한 줄씩 "
+        . "`단위: 하는 일` 꼴로 요약을 넣어 다시 물어 주세요. \"E1-E3\" 같은 범위 표기는 인정하지 않으므로 단위마다 따로 한 줄씩 씁니다.");
+}
+
+# 저장된 계획서가 검사 때와 같은지 봅니다. 경로나 MD5가 없거나 파일을 읽지 못하면 거짓입니다.
+sub plan_unchanged {
+    my ($self, $p) = @_;
+    return 0 unless defined $p->{path} && length $p->{path} && defined $p->{md5};
+    my ($now) = _read($p->{path});
+    return defined $now && _md5($now) eq $p->{md5} ? 1 : 0;
 }
 
 # 서브에이전트(조사용으로 부른 읽기 전용 에이전트 등)도 메인 세션과 같은 기준으로 판정합니다.
@@ -312,8 +328,7 @@ sub after_question {
         return $r->add_context("[dev-flow] 검사를 통과한 계획서가 없어 구현 단계로 넘어가지 않았습니다. "
             . "먼저 Bash로 `: dev-flow plan <경로>`를 실행해 계획서를 검사받은 뒤 다시 승인받습니다.");
     }
-    my ($now) = _read($plan->{path});
-    if (!defined $now || !defined $plan->{md5} || _md5($now) ne $plan->{md5}) {
+    if (!$self->plan_unchanged($plan)) {
         return $r->add_context("[dev-flow] 계획서가 검사 뒤에 바뀌었습니다. `: dev-flow plan $plan->{path}`로 다시 검사받습니다. "
             . "검사를 통과하면 header \"" . PLAN_HEADER . "\"으로 다시 승인받습니다.");
     }

@@ -258,6 +258,17 @@ is ask_pre(['다른 질문', '어느 쪽으로 할까요? 하나를 골라 주�
 $r = ask_pre(['다른 질문', '어느 쪽으로 할까요? 하나를 골라 주세요.', $opts], [PLAN_HEADER, '진행할까요? U1, U2', $opts]);
 is $r->{code}, 2, '여러 질문 가운데 승인 질문만 검사해 막음';
 like $r->{err}, qr/U3, U4/, '여러 질문 가운데 승인 질문의 빠진 단위를 알림';
+# 승인 질문이 여럿이면 질문 문장을 합쳐 한 번에 검사
+is ask_pre([PLAN_HEADER, "앞 단계를 진행할까요?\nU1: A 모듈\nU2: B 모듈", $opts],
+    [PLAN_HEADER, "뒤 단계를 진행할까요?\nU3: 잇기\nU4: README", $opts])->{code}, 0, '단위를 여러 승인 질문에 나눠 적어도 합쳐서 모두 있으면 통과';
+$r = ask_pre([PLAN_HEADER, "앞 단계를 진행할까요?\nU1: A 모듈\nU2: B 모듈", $opts], [PLAN_HEADER, "뒤 단계를 진행할까요?\nU3: 잇기", $opts]);
+is $r->{code}, 2, '합쳐도 빠진 단위가 있으면 막음';
+like $r->{err}, qr/다음 단위가 없습니다: U4\./, '합쳐서 빠진 단위만 알림';
+# 단위 이름은 대소문자를 가리지 않음, 범위 표기는 인정하지 않음
+is ask_pre([PLAN_HEADER, "진행할까요?\nu1: A 모듈\nu2: B 모듈\nu3: 잇기\nu4: README", $opts])->{code}, 0, '소문자로 적은 단위 이름도 인정';
+$r = ask_pre([PLAN_HEADER, "진행할까요?\nU1-U4: 모듈을 만들고 잇고 README를 고칩니다.", $opts]);
+is $r->{code}, 2, '범위 표기(U1-U4)는 단위 이름으로 인정하지 않음';
+like $r->{err}, qr/범위 표기/, '범위 표기 대신 단위마다 한 줄씩 쓰라고 알림';
 my $plan = state()->{plan};
 ok $plan, '통과한 계획은 상태에 저장';
 is $plan->{path}, "$work/docs/plans/good.md", '경로는 cwd 기준으로 바꿔 저장';
@@ -413,6 +424,31 @@ subtest '승인 질문의 단위 이름 경계(E1과 E10)' => sub {
     is ask_pre([PLAN_HEADER, "진행할까요?\nE1: A를 만듭니다.\nE10: B를 만듭니다.", $opts])->{code}, 0, 'E1과 E10이 모두 있으면 통과';
     is ask_pre([PLAN_HEADER, "진행할까요? (E1)은 A, E10은 B를 만듭니다.", $opts])->{code}, 0, '괄호나 한글 조사가 붙어도 단위 이름으로 인정';
     is sub_pre({ %{ ask_input([PLAN_HEADER, '진행할까요?', $opts]) } })->{code}, 2, '서브에이전트의 승인 질문도 같은 기준으로 검사';
+};
+
+# ---- 검사 뒤에 계획서가 바뀌면 승인 질문을 막음 ----
+subtest '승인 질문 전 계획서 MD5 확인' => sub {
+    local $home = new_home();
+    local $work = tempdir(CLEANUP => 1);
+    to_plan_phase();
+    make_path("$work/docs/plans");
+    my $body = "전체 테스트: `make test`\n\n| 단위 | 종류 | 선행 | 파일 | 테스트 |\n|---|---|---|---|---|\n"
+        . "| E1 | 코드 | - | a.c, t/a.t | make t1 |\n";
+    write_plan('m.md', $body);
+    like post(': dev-flow plan docs/plans/m.md'), qr/검사를 통과/, '계획 통과';
+    my $ask = [PLAN_HEADER, "진행할까요?\nE1: A를 만듭니다.", $opts];
+    is ask_pre($ask)->{code}, 0, '바뀌지 않은 계획서면 통과';
+    write_plan('m.md', "$body\n덧붙인 줄\n");
+    my $r = ask_pre($ask);
+    is $r->{code}, 2, '검사 뒤에 바뀐 계획서면 승인 질문을 막음';
+    like $r->{err}, qr/계획서가 검사 뒤에 바뀌었습니다/, '계획서가 바뀌었다고 알림';
+    like $r->{err}, qr/: dev-flow plan /, '먼저 다시 검사받으라고 알림';
+    is ask_pre(['다른 질문', '어느 쪽으로 할까요? 하나를 골라 주세요.', $opts])->{code}, 0, '다른 header 질문은 계획서가 바뀌어도 막지 않음';
+    unlink "$work/docs/plans/m.md" or die;
+    $r = ask_pre($ask);
+    is $r->{code}, 2, '계획서를 읽지 못하면 승인 질문을 막음';
+    like $r->{err}, qr/: dev-flow plan /, '읽지 못해도 다시 검사받으라고 알림';
+    ok !-e "$home/.claude/harness/logs/errors.log", '계획서를 읽지 못해도 오류가 나지 않음';
 };
 
 # ---- 구현 중 계획 단계로 돌아온 뒤 서브에이전트가 멈추면 단위를 풂 ----
