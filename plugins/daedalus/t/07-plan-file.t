@@ -200,6 +200,84 @@ like errors_of(plan_text(['| U1 | 문서 | - | a.md | 확인 |'], full => undef)
         '기준 폴더 이름이 t 여도 테스트 파일 판정은 적은 경로 기준';
 }
 
+# ---- 프로젝트 명령 ----
+{
+    # 단위 U1, U18, U9가 있는 계획 뒤에 "## 프로젝트 명령" 절과 그 뒤의 다른 절을 붙입니다.
+    my $with_cmds = sub {
+        my (@items) = @_;
+        return plan_text([
+            '| U1 | 문서 | - | a.md | 확인 |',
+            '| U18 | 문서 | U1 | b.md | 확인 |',
+            '| U9 | 문서 | U18 | c.md | 확인 |',
+        ]) . "\n## 프로젝트 명령\n\n" . join('', map { "$_\n" } @items) . "\n## 다음 절\n\n- `make other` (U1) 읽지 않음\n";
+    };
+    my $cmd_err = sub { errors_of($with_cmds->(@_)) };
+
+    my ($plan, @err) = $pf->parse(plan_text(['| U1 | 문서 | - | a.md | 확인 |']));
+    ok !@err, '명령 절이 없는 계획' or diag "@err";
+    is_deeply $plan->{commands}, [], '명령 절이 없으면 빈 명령 목록';
+
+    ($plan, @err) = $pf->parse($with_cmds->(
+        '- `adb shell input tap` (U18, U9) 화면 탭',
+        '설명 문단은 읽지 않습니다.',
+        '- `adb   shell  uiautomator dump` (U18)',
+        '* `make lint` ( U1 ,U9 ) 별표 목록',
+    ));
+    ok !@err, '올바른 명령 절은 오류 없음' or diag "@err";
+    is_deeply $plan->{commands}, [
+        { cmd => 'adb shell input tap',    units => ['U18', 'U9'] },
+        { cmd => 'adb shell uiautomator dump', units => ['U18'] },
+        { cmd => 'make lint',              units => ['U1', 'U9'] },
+    ], '명령과 단위를 계획서 순서로 읽고, 연속 공백을 줄이고, 다음 머리말에서 멈춤';
+
+    my $fenced = plan_text(['| U1 | 문서 | - | a.md | 확인 |'])
+        . "\n```markdown\n## 프로젝트 명령\n\n- `adb shell input tap` (U18)\n```\n";
+    ($plan, @err) = $pf->parse($fenced);
+    ok !@err, '코드 블록 안의 예시는 명령 절이 아님' or diag "@err";
+    is_deeply $plan->{commands}, [], '코드 블록 안의 예시는 읽지 않음';
+
+    # 꼴이 틀린 항목
+    like $cmd_err->('- adb devices (U1)'), qr/adb devices.*꼴/, '백틱 없음';
+    like $cmd_err->('- `adb devices`'), qr/adb devices.*꼴/, '단위 괄호 없음';
+    like $cmd_err->('- `adb devices` 설명 (U1)'), qr/adb devices.*꼴/, '괄호가 백틱 바로 뒤에 없음';
+    like $cmd_err->('- `adb devices` ()'), qr/adb devices.*단위/, '단위가 비어 있음';
+    like $cmd_err->('- `adb devices` ( , )'), qr/adb devices.*단위/, '쉼표만 있어도 단위가 비어 있음';
+
+    # 없는 단위
+    my $e = $cmd_err->('- `adb devices -l` (U1, U7)');
+    like $e, qr/adb devices -l/, '없는 단위 오류에 명령';
+    like $e, qr/U7/, '없는 단위 오류에 단위 이름';
+    unlike $e, qr/\bU1\b/, '있는 단위는 오류에 넣지 않음';
+
+    # 낱말 하나, shell로 끝남
+    like $cmd_err->('- `adb` (U1)'), qr/'adb'.*낱말/, '낱말 하나뿐인 명령';
+    like $cmd_err->('- `adb shell` (U1)'), qr/'adb shell'.*shell/, '마지막 낱말이 shell';
+    like $cmd_err->('- `adb -s emu shell` (U1)'), qr/'adb -s emu shell'/, '옵션 뒤 shell로 끝나도 오류';
+    ($plan, @err) = $pf->parse($with_cmds->('- `adb shell ls` (U1)', '- `git shellcheck` (U1)'));
+    ok !@err, 'shell 뒤에 낱말이 있거나 shell이 낱말 일부면 통과' or diag "@err";
+
+    # 막는 첫 낱말
+    for my $w (qw(sh bash zsh dash ksh fish python python3 perl ruby node deno bun php lua env sudo su doas rm
+                  eval exec xargs nohup nice timeout command builtin stdbuf time watch)) {
+        like $cmd_err->("- `$w foo` (U1)"), qr/'\Q$w\E foo'.*\Q$w\E/, "첫 낱말 ${w}은 오류";
+    }
+    like $cmd_err->('- `/bin/sh -c` (U1)'), qr{'/bin/sh -c'}, '경로가 붙은 첫 낱말(/bin/sh)';
+    like $cmd_err->('- `/usr/bin/env adb` (U1)'), qr{'/usr/bin/env adb'}, '경로가 붙은 첫 낱말(/usr/bin/env)';
+    ($plan, @err) = $pf->parse($with_cmds->('- `./gradlew assembleDebug` (U1)', '- `shellcheck x` (U1)'));
+    ok !@err, '막는 이름이 아닌 첫 낱말은 통과' or diag "@err";
+
+    # 셸 특수 글자
+    for my $c (';', '&', '|', '<', '>', '$', "'", '"', '\\') {
+        like $cmd_err->("- `adb shell a${c}b` (U1)"), qr/'adb shell a\Q$c\Eb'.*특수/, "특수 글자 $c";
+    }
+    my (undef, @bt) = $pf->parse($with_cmds->('- `adb shell a`b` (U1)'));
+    ok scalar @bt, '백틱이 든 명령은 오류';
+
+    # 오류가 여럿이면 줄마다 하나씩
+    my (undef, @many) = $pf->parse($with_cmds->('- `adb` (U1)', '- `rm -rf x` (U1)', '- `adb devices` (U1)'));
+    is scalar @many, 2, '틀린 줄마다 오류' or diag join "\n", @many;
+}
+
 # ---- 실제 계획서 ----
 sub plan_source {
     my ($name) = @_;
@@ -248,6 +326,12 @@ sub read_plan { $pf->parse(plan_source($_[0])) }
     is_deeply $pf->waves($plan), [[qw(G1 G2 G3)], ['G4'], ['G5'], ['G6']], '재검토 계획서 진행 순서';
     my ($g6) = grep { $_->{id} eq 'G6' } @{ $plan->{units} };
     is_deeply $g6->{paths}, ['README.md'], 'G6 paths는 루트의 README.md';
+    is_deeply $plan->{commands}, [], '명령 절이 없는 실제 계획서는 빈 명령 목록';
+}
+{
+    my ($plan, @err) = read_plan('2026-12-18-project-commands.md');
+    ok !@err, '프로젝트 명령 계획서는 오류 없음(코드 블록 속 예시는 읽지 않음)' or diag join "\n", @err;
+    is_deeply $plan->{commands}, [], '프로젝트 명령 계획서의 명령 목록은 빔';
 }
 
 done_testing;

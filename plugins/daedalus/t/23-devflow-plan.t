@@ -481,4 +481,106 @@ subtest '계획 단계의 on_subagent_stop' => sub {
     is state()->{work}{U2}{agent}, 'a8', '단위가 없는 에이전트가 멈춰도 바뀌지 않음';
 };
 
+# ---- 프로젝트 명령: 저장, 통과 안내, 승인 질문 검사 ----
+my $cmd_table = "전체 테스트: `make test`\n\n| 단위 | 종류 | 선행 | 파일 | 테스트 |\n|---|---|---|---|---|\n"
+    . "| U1 | 코드 | - | a.c, t/a.t | make t1 |\n| U2 | 코드 | - | b.c, t/b.t | make t2 |\n";
+my $cmd_section = "\n## 프로젝트 명령\n\n- `adb shell input tap` (U1, U2) 화면 탭\n- `adb shell uiautomator dump` (U1)\n";
+subtest '프로젝트 명령' => sub {
+    local $home = new_home();
+    local $work = tempdir(CLEANUP => 1);
+    to_plan_phase();
+    make_path("$work/docs/plans");
+    write_plan('c.md', $cmd_table . $cmd_section);
+    my $msg = post(': dev-flow plan docs/plans/c.md');
+    like $msg, qr/검사를 통과/, '명령을 선언한 계획 통과';
+    is_deeply state()->{plan}{commands},
+        [ { cmd => 'adb shell input tap', units => ['U1', 'U2'] }, { cmd => 'adb shell uiautomator dump', units => ['U1'] } ],
+        '선언한 명령을 plan.commands에 저장';
+    like $msg, qr/프로젝트 명령/, '통과 안내에 프로젝트 명령 목록';
+    like $msg, qr/`adb shell input tap` \(U1, U2\)/, '통과 안내에 명령과 단위';
+    like $msg, qr/`adb shell uiautomator dump` \(U1\)/, '통과 안내에 두 번째 명령과 단위';
+    like $msg, qr/질문 문장에.*명령.*글자 그대로/, '승인 질문 문장에 명령을 글자 그대로 넣으라고 안내';
+
+    my $units = "진행할까요?\nU1: A를 만듭니다.\nU2: B를 만듭니다.";
+    my $r = ask_pre([PLAN_HEADER, $units, $opts]);
+    is $r->{code}, 2, '명령이 빠진 승인 질문은 막음';
+    like $r->{err}, qr/adb shell input tap/, '빠진 명령을 알림(첫째)';
+    like $r->{err}, qr/adb shell uiautomator dump/, '빠진 명령을 알림(둘째)';
+    $r = ask_pre([PLAN_HEADER, "$units\n명령: adb shell input tap", $opts]);
+    is $r->{code}, 2, '명령 하나라도 빠지면 막음';
+    like $r->{err}, qr/adb shell uiautomator dump/, '빠진 명령만 알림';
+    unlike $r->{err}, qr/input tap/, '들어 있는 명령은 빠졌다고 하지 않음';
+    $r = ask_pre([PLAN_HEADER, "$units\n명령: adb  shell input tap, ADB shell uiautomator dump", $opts]);
+    is $r->{code}, 2, '글자가 다르면(공백, 대소문자) 명령으로 인정하지 않음';
+    $r = ask_pre([PLAN_HEADER, "진행할까요?\nU1: A를 만듭니다.", $opts]);
+    is $r->{code}, 2, '단위와 명령이 함께 빠지면 막음';
+    like $r->{err}, qr/U2/, '빠진 단위도 알림';
+    like $r->{err}, qr/adb shell input tap/, '빠진 명령도 알림';
+    my $full = "$units\n명령: `adb shell input tap` (U1, U2), `adb shell uiautomator dump` (U1)";
+    is ask_pre([PLAN_HEADER, $full, $opts])->{code}, 0, '단위와 명령이 모두 있으면 통과';
+    is ask_pre([PLAN_HEADER, $units, [['승인 (추천)', 'adb shell input tap, adb shell uiautomator dump'], ['고칠 부분 있어요', '고칩니다.']]])->{code}, 2,
+        '선택지 설명에만 명령이 있으면 막음';
+
+    # 명령이 없는 계획: 목록은 비고 안내도 없음
+    write_plan('n.md', $cmd_table);
+    $msg = post(': dev-flow plan docs/plans/n.md');
+    like $msg, qr/검사를 통과/, '명령이 없는 계획 통과';
+    is_deeply state()->{plan}{commands}, [], '명령이 없으면 plan.commands는 빈 목록';
+    unlike $msg, qr/프로젝트 명령/, '명령이 없으면 프로젝트 명령 안내를 생략';
+    is ask_pre([PLAN_HEADER, $units, $opts])->{code}, 0, '명령이 없으면 단위만 있어도 통과';
+
+    # 승인 뒤 명령을 더해 다시 제출하면 재승인이 필요
+    run_hook($home, 'PostToolUse', answered_input({ $units => '승인 (추천)' }, [PLAN_HEADER, $units, $opts]));
+    is state()->{phase}, 'implement', '승인하면 구현 단계';
+    is state()->{plan}{approved}, 1, '승인 기록';
+    write_plan('n.md', $cmd_table . $cmd_section);
+    like post(': dev-flow plan docs/plans/n.md'), qr/검사를 통과/, '명령을 더한 계획서를 다시 제출';
+    is state()->{phase}, 'plan', '다시 제출하면 계획 단계로 돌아옴';
+    is state()->{plan}{approved}, 0, '다시 제출한 계획은 재승인 필요(approved=0)';
+    is scalar @{ state()->{plan}{commands} }, 2, '다시 제출한 계획의 명령을 저장';
+    ok !-e "$home/.claude/harness/logs/errors.log", '오류 기록 없음';
+};
+
+# ---- 루트 어긋남: <루트>/<기준 폴더>가 없으면 검사 오류 ----
+my $base_plan = sub { "기준 폴더: `$_[0]`\n\n$cmd_table" };
+subtest '기준 폴더가 루트 아래에 없으면 검사 오류' => sub {
+    local $home = new_home();
+    local $work = tempdir(CLEANUP => 1);
+    to_plan_phase();
+    make_path("$work/docs/plans", "$work/pkg");
+    write_plan('b.md', $base_plan->('pkg'));
+    like post(': dev-flow plan docs/plans/b.md'), qr/검사를 통과/, '루트 아래에 있는 기준 폴더는 통과';
+    is state()->{plan}{base}, 'pkg', '기준 폴더 저장';
+    write_plan('b.md', $base_plan->('nope/pkg'));
+    my $msg = post(': dev-flow plan docs/plans/b.md');
+    unlike $msg, qr/검사를 통과/, '루트 아래에 없는 기준 폴더는 통과하지 않음';
+    like $msg, qr/고칠 점/, '검사 오류로 알림';
+    like $msg, qr/\Q$work\E/, '지금 루트를 보여 줌';
+    like $msg, qr/nope\/pkg/, '기준 폴더를 보여 줌';
+    like $msg, qr/루트 기준으로 고치거나 지웁니다/, '기준 폴더를 루트 기준으로 고치거나 지우라고 안내';
+    ok !exists state()->{plan}, '저장된 계획을 지움';
+    write_file("$work/nope", "파일\n");
+    write_plan('b.md', $base_plan->('nope'));
+    unlike post(': dev-flow plan docs/plans/b.md'), qr/검사를 통과/, '기준 폴더가 폴더가 아니고 파일이면 통과하지 않음';
+    write_plan('b.md', $cmd_table);
+    like post(': dev-flow plan docs/plans/b.md'), qr/검사를 통과/, '기준 폴더가 없으면 검사하지 않음';
+};
+
+subtest '프로젝트 폴더에 git init 한 뒤 옛 루트 기준의 기준 폴더' => sub {
+    plan skip_all => 'git이 없습니다' unless $have_git;
+    local $home = new_home();
+    my $top = tempdir(CLEANUP => 1);
+    my $proj = "$top/Projects/app";
+    make_path("$proj/docs/plans");
+    system('git', 'init', '-q', $proj) == 0 or plan skip_all => 'git init 실패';
+    local $work = $proj;
+    to_plan_phase();
+    write_plan('g.md', $base_plan->('Projects/app'));
+    my $msg = post(': dev-flow plan docs/plans/g.md');
+    unlike $msg, qr/검사를 통과/, '옛 루트 기준 기준 폴더는 통과하지 않음';
+    like $msg, qr/\Q$proj\E/, 'git 최상위 폴더(지금 루트)를 보여 줌';
+    like $msg, qr/Projects\/app/, '기준 폴더를 보여 줌';
+    ok !exists state()->{plan}, '저장된 계획을 지움';
+};
+
 done_testing;
