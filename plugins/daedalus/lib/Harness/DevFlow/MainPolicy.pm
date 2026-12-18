@@ -118,6 +118,15 @@ sub bash_verdict { my ($self, $cmd, @tests) = @_; $self->bash_verdict_at($cmd, u
 sub bash_verdict_at {
     my ($self, $cmd, $root, $cwd, @tests) = @_;
     my %test = map { _trim($_) => 1 } grep { defined } @tests;
+    # Claude Code는 `cd <지금 cwd> && …`의 cd 부분을 떼고 넘깁니다. cd 대상(상대 경로는 $root 기준)이
+    # 지금 cwd와 같으면 cd를 뗀 꼴도 테스트 명령으로 봅니다.
+    my $now = defined $cwd && length $cwd ? _here(_norm($root), $cwd) : undef;
+    for my $t (defined $now ? keys %test : ()) {
+        my ($d, $rest) = $t =~ /^cd\s+('[^']*'|"[^"]*"|[^\s;&|'"]+)\s*&&\s*(\S.*)$/s or next;
+        $d =~ s/^(['"])(.*)\1$/$2/;
+        my $abs = $d =~ m{^/} ? _norm($d) : defined $root ? _norm("$root/$d") : undef;
+        $test{ _trim($rest) } = 1 if defined $abs && $abs eq $now;
+    }
     return (1) if $test{ _trim($cmd) };
     # git, gh, 프로세스 치환(<(...))이 없는 읽기 전용 명령은 BashIntent에 맡깁니다($(...) 안의 읽기 명령도 허용).
     return (1) if ($cmd // '') !~ /\b(?:git|gh)\b|[<>]\(/ && $self->{bash}->is_read_only($cmd);
