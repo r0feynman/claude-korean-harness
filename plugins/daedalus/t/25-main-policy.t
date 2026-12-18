@@ -259,4 +259,17 @@ at_no $policy, $B->("$R/sub", 'git checkout main -- a'), $R, 'checkout <브랜�
 at_no $policy, $B->("$R/sub", 'git checkout'), $R, '인자 없는 checkout';
 like at_no($policy, $B->("$R/sub", 'git checkout release'), $R, '이유 확인'), qr/git switch -c <이름>.*서브에이전트/s, '파일 이름과 같은 브랜치의 이유에 git switch 안내';
 
+# ---- cd가 붙은 테스트 명령: Claude Code가 cd <지금 cwd> && 부분을 떼고 넘김 ----
+{
+    my $full = 'cd /w/Projects/app && .venv/bin/pytest -m "not e2e"';
+    my $rel  = 'cd Projects/app && .venv/bin/pytest tests/a.py';
+    my $v = sub { my ($cmd, $cwd, @t) = @_; ($policy->bash_verdict_at($cmd, '/w', $cwd, @t))[0] };
+    ok $v->('.venv/bin/pytest -m "not e2e"', '/w/Projects/app', $full), 'cwd가 cd 대상(절대 경로)이면 cd 없는 꼴도 테스트 명령';
+    ok $v->('.venv/bin/pytest -m "not e2e" 2>&1 | tail -3', '/w/Projects/app', $full), 'cd 없는 꼴에 리다이렉션과 파이프를 붙여도 허용';
+    ok $v->('.venv/bin/pytest tests/a.py', '/w/Projects/app', $rel), 'cwd가 cd 대상(루트 기준 상대 경로)이면 cd 없는 꼴도 테스트 명령';
+    ok !$v->('.venv/bin/pytest -m "not e2e"', '/w/other', $full), 'cwd가 cd 대상이 아니면 cd 없는 꼴은 막음';
+    ok !$v->('.venv/bin/pytest -m "not e2e"', undef, $full), 'cwd를 모르면 cd 없는 꼴은 막음';
+    ok $v->($full, '/w', $full), 'cd가 붙은 원래 꼴은 그대로 허용';
+}
+
 done_testing;

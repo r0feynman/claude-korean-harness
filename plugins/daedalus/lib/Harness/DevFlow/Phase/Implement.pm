@@ -364,7 +364,8 @@ sub _strip_redir { my ($s) = @_; $s =~ s/\s*$SAFE_REDIR//g; $s }
 
 # 이 단위의 테스트 실행 명령인지 봅니다. 비교 전에 지워도 되는 리다이렉션을 지웁니다.
 # cd 대상(상대 경로는 cwd로 풂)은 <루트>/<기준 폴더>(기준 폴더가 없으면 루트)와 같아야 하고,
-# 기준 폴더가 있으면 cd가 꼭 있어야 합니다(테스트 명령은 기준 폴더에서 실행합니다).
+# 기준 폴더가 있으면 cd가 있거나, cwd가 <루트>/<기준 폴더>와 같아야 합니다(테스트 명령은 기준 폴더에서 실행합니다).
+# Claude Code는 `cd <지금 cwd> && …`의 cd 부분을 떼고 훅에 넘기므로 cd 없는 꼴도 받아야 합니다.
 sub is_test_run {
     my ($self, $state, $root, $cwd, $unit, $cmd) = @_;
     my $test = $unit->{test};
@@ -373,7 +374,12 @@ sub is_test_run {
     $test =~ s/^\s+|\s+$//g;
     return 0 unless _strip_redir($cmd) =~ /^\s*(?:cd\s+($CD_DIR)\s*&&\s*)?\Q$test\E\s*;\s*echo\s+"?dev-flow-exit=\$\?"?\s*$/;
     my $dir = $1;
-    return length $self->base($state) ? 0 : 1 unless defined $dir;
+    unless (defined $dir) {
+        return 1 unless length $self->base($state);
+        my $want = $self->test_dir($state, $root);
+        my $here = _abs(undef, $cwd // '');
+        return (defined $want && defined $here && $want eq $here) ? 1 : 0;
+    }
     $dir =~ s/^(['"])(.*)\1$/$2/;
     my $want = $self->test_dir($state, $root);
     my $got  = _abs($cwd, $dir);

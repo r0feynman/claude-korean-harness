@@ -1101,6 +1101,23 @@ my $ROOT_RUN = 'prove -l t/a.t; echo "dev-flow-exit=$?"';
     is unit_of('U1')->{tdd}{stage}, 'green', '기록하지 않은 실행은 단계를 바꾸지 않음';
 }
 
+# ---- 서브에이전트: cwd가 기준 폴더이고 cd 없이 실행 ----
+# Claude Code는 `cd <지금 cwd> && …`의 cd 부분을 떼고 훅에 넘깁니다. cwd가 root/기준 폴더와 같으면 cd 없이도 테스트 실행입니다.
+{
+    local $home = new_home();
+    my $top = $work;
+    local $work = "$top/plugins/daedalus";
+    make_path($work);
+    seed(phase => 'implement', plan => root_plan($top));
+    agent_pre('general-purpose', ': dev-flow unit U1');
+    sub_start('g3');
+    as_signal('g3', ': dev-flow unit U1');
+    is as_write('g3', 't/a.t')->{code}, 0, 'red 단계에서 테스트 파일을 씀';
+    is as_bash('g3', $ROOT_RUN)->{code}, 0, 'cwd가 root/기준 폴더면 cd 없는 테스트 실행 명령도 통과';
+    like as_run('g3', $ROOT_RUN, "not ok\ndev-flow-exit=1\n"), qr/지금 단계: green/, 'cd 없는 실행도 기록해 단계를 옮김';
+    is unit_of('U1')->{tdd}{stage}, 'green', 'red에서 green으로 옮김';
+}
+
 # ---- 서브에이전트: cwd가 다른 하위 폴더 ----
 {
     local $home = new_home();
@@ -1113,6 +1130,7 @@ my $ROOT_RUN = 'prove -l t/a.t; echo "dev-flow-exit=$?"';
     as_signal('g2', ': dev-flow unit U1');
     is as_write('g2', 't/a.t')->{code}, 2, '다른 하위 폴더에서 푼 상대 경로는 계획 파일이 아님';
     is as_write('g2', "$top/plugins/daedalus/t/a.t")->{code}, 0, '절대 경로로 쓰면 통과';
+    is as_run('g2', $ROOT_RUN, "ok\ndev-flow-exit=0\n"), '', 'cwd가 기준 폴더가 아니면 cd 없는 실행은 기록하지 않음';
     like as_run('g2', "cd $top/plugins/daedalus && $ROOT_RUN", "not ok\ndev-flow-exit=1\n"), qr/지금 단계: green/,
         'cd root/기준 폴더 절대 경로의 실행은 기록';
 }
