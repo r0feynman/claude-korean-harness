@@ -196,6 +196,26 @@ binmode Test::More->builder->$_, ':encoding(UTF-8)' for qw(output failure_output
         is $h{test_edited}, 1, "red: 돌지 않은 실패 뒤에도 test_edited 유지: $name";
     }
 
+    # 아직 없는 모듈 때문에 난 수집 오류와 컴파일 실패는 TDD의 정상 red입니다(2026-12-18 pickle U13).
+    # Claude Code는 stderr도 stdout에 섞어 넘기므로 Perl의 Can't locate 문구도 출력에 있습니다.
+    for my $out (
+        "collected 0 items / 1 error\n=== ERRORS ===\n___ ERROR collecting tests/test_guard.py ___\n"
+            . "E   ModuleNotFoundError: No module named 'prototype.guard'\n!!! Interrupted: 1 error during collection !!!\n",
+        "ERROR collecting tests/test_agent.py\nE   ImportError: cannot import name 'run' from 'prototype.agent'\n"
+            . "=== 1 error during collection ===\n",
+        "Can't locate Harness/Foo.pm in \@INC (you may need to install the Harness::Foo module) (\@INC contains: lib) at t/a.t line 3.\n"
+            . "BEGIN failed--compilation aborted at t/a.t line 3.\nt/a.t .. Dubious, test returned 2 (wstat 512, 0x200)\nNo subtests run\n",
+        "Error: Cannot find module './guard'\nSyntaxError: x\n",
+    ) {
+        my %h;
+        my $u = Harness::DevFlow::TddUnit->new(data => \%h);
+        $u->edited('t/a.t');
+        my $msg = $u->record_run(1, $out);
+        my ($name) = $out =~ /(ModuleNotFoundError|ImportError|Can't locate|Cannot find module)/;
+        is $u->stage, 'green', "red: 아직 없는 모듈 때문의 실패는 정상 red로 green: $name";
+        like $msg, qr/red를 확인/, "red: 아직 없는 모듈 실패는 red 확인 안내: $name";
+    }
+
     # 일반 실패 출력은 그대로 green으로 넘어감
     for my $out (
         "t/a.t .. 1/3 \n#   Failed test 'x'\nFailed 1/3 subtests\n",

@@ -8,6 +8,7 @@ package Harness::DevFlow::TddUnit;
 # 종료 코드 126, 127(명령을 실행하지 못함)은 실패로 보지 않습니다.
 # red 단계에서 출력에 문법 오류나 수집 실패 표시(NOT_RUN_OUTPUT)가 있으면
 # 테스트가 실제로 돌지 않은 실패로 보고 red에 머뭅니다. green, refactor 판정은 출력을 보지 않습니다.
+# 다만 아직 없는 모듈을 불러오다 난 실패(MISSING_MODULE_OUTPUT)는 새 모듈을 만드는 단위의 정상 red로 인정합니다.
 # reset은 끝나지 않은 단위를 red로 되돌립니다.
 # 상태는 data 해시(stage, stale, test_edited)에 바로 적습니다. 저장은 호출한 쪽이 맡습니다.
 use strict;
@@ -42,6 +43,17 @@ use constant NOT_RUN_OUTPUT => qr{
     # 그 밖의 도구 공통
     | SyntaxError
     | (?i:compilation\ error)
+}x;
+
+# 아직 없는 모듈을 불러오다 난 실패를 알리는 문구입니다. 새 모듈을 만드는 단위의 정상 red이므로,
+# 이 문구가 있으면 NOT_RUN_OUTPUT과 함께 나와도 red로 인정합니다(수집 실패, 컴파일 실패로 나타나기 때문).
+# Claude Code는 stderr도 stdout에 섞어 넘기므로 Perl의 Can't locate 문구도 출력에서 볼 수 있습니다.
+use constant MISSING_MODULE_OUTPUT => qr{
+      ModuleNotFoundError
+    | ImportError
+    | No\ module\ named
+    | Can't\ locate\ \S+\ in\ \@INC
+    | Cannot\ find\ module
 }x;
 
 # 사용자에게 보이는 안내 문장입니다.
@@ -122,7 +134,8 @@ sub record_run {
         return MSG->{not_run};
     }
     return MSG->{red_not_run}
-        if $stage eq 'red' && !$pass && defined $output && $output =~ NOT_RUN_OUTPUT;
+        if $stage eq 'red' && !$pass && defined $output && $output =~ NOT_RUN_OUTPUT
+            && $output !~ MISSING_MODULE_OUTPUT;
     if   ($stage eq 'red'   && !$pass) { $d->{stage} = 'green' }
     elsif ($stage eq 'green' &&  $pass) { $d->{stage} = 'refactor'; $d->{stale} = 0 }
     elsif ($stage eq 'refactor')        { $d->{stale} = $pass ? 0 : 1 }
