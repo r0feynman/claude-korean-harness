@@ -3,10 +3,13 @@ package Harness::DevFlow::Phase::Plan;
 #   plan 신호: 계획서를 읽어 PlanFile로 검사합니다. 통과하면 상태의 plan 칸에 내용의 MD5와 함께 저장하고 진행 순서를 알려 줍니다.
 #              검사에 실패하거나 파일을 읽지 못하면 저장된 계획을 지웁니다.
 #              저장소 루트(git 최상위 폴더, git 저장소가 아니면 그때의 cwd)를 plan.root에 함께 저장합니다.
+#              기준 폴더가 있는데 <루트>/<기준 폴더>가 폴더가 아니면 검사 오류입니다(루트가 바뀐 경우).
+#              선언한 프로젝트 명령은 plan.commands([{ cmd, units }])에 저장하고 통과 안내에 보여 줍니다.
 #   "계획 승인" 질문의 답이 "승인", "승인 (추천)", "승인(추천)" 가운데 하나와 같고(앞뒤 공백 무시), 계획서가 검사 뒤에
 #   바뀌지 않았으면 구현 단계(implement)로 넘어갑니다. 승인이 아닌 답을 받으면 저장된 계획을 지웁니다.
 #   "계획 승인" 질문을 묻기 전에, 검사한 계획이 있으면 질문 문장에 모든 단위 이름이 낱말 단위로 있는지 봅니다.
 #   질문 창이 열리면 본문이 가려지므로, 빠진 단위가 있으면 질문 창에 단위마다 한 줄 요약을 넣으라고 막습니다.
+#   선언한 프로젝트 명령도 질문 문장에 글자 그대로 있어야 합니다(빠지면 막음).
 #   그 전에 계획서가 검사 뒤에 바뀌었거나 읽을 수 없으면 다시 검사받으라고 막습니다.
 #   메인 세션과 서브에이전트 모두 MainPolicy가 허용한 경로(기본 *.md)와 Bash만 쓸 수 있고, 쓰기 에이전트는 부를 수 없습니다.
 #   경로는 저장소 루트 기준으로 판정합니다(plan.root, 아직 없으면 지금 cwd로 구한 루트). 도구의 상대 경로는 cwd로 풉니다.
@@ -58,7 +61,7 @@ sub rules {
 6. 테스트 환경이 없는 프로젝트는 첫 단위로 테스트 환경을 만듭니다.
 7. 다 쓰면 Bash로 `: dev-flow plan <경로>`를 실행합니다. 훅이 계획서를 검사해 결과를 알려 줍니다.
 8. 검사를 통과하면 $approve
-   승인 질문의 질문 문장에 계획의 단위 이름이 하나라도 빠지면 훅이 막습니다.
+   승인 질문의 질문 문장에 계획의 단위 이름이 하나라도 빠지면 훅이 막습니다. 선언한 프로젝트 명령도 글자 그대로 넣어야 합니다.
    검사 뒤에 계획서를 고쳤다면 승인받기 전에 다시 `: dev-flow plan <경로>`로 검사받습니다.
 9. 계획 단계에서는 계획서와 문서만 고칠 수 있고, 구현 에이전트(쓰기 에이전트)는 부를 수 없습니다. 서브에이전트도 같습니다.
    계획서 폴더가 없으면 `mkdir -p docs/plans`로 만듭니다. 하위 폴더에 있으면 루트의 절대 경로로 만듭니다(`mkdir -p <루트>/docs/plans`).
@@ -98,6 +101,7 @@ sub before_tool {
 # "계획 승인" 질문의 질문 문장에 검사한 계획의 단위 이름이 모두 낱말 단위로 있어야 합니다(E1이 E10 안에서 맞지 않게).
 # 단위 이름은 대소문자를 가리지 않습니다. "E1-E3" 같은 범위 표기는 단위 이름으로 인정하지 않습니다.
 # 승인 질문이 여럿이면 질문 문장을 합쳐 한 번에 검사합니다.
+# 저장된 프로젝트 명령(plan.commands)도 질문 문장에 글자 그대로(대소문자, 공백까지) 있어야 합니다.
 # 질문 창이 열리면 본문이 가려지므로 사용자가 질문 창만 보고 승인할 수 있게 합니다. 검사한 계획이 없으면 막지 않습니다.
 # 단위를 보기 전에, 계획서가 검사 뒤에 바뀌었거나 읽을 수 없으면 다시 검사받으라고 막습니다(승인 답을 받을 때와 같은 기준).
 sub check_approval_question {
@@ -114,10 +118,18 @@ sub check_approval_question {
     my $text = join "\n", map { $_->{question} // '' } @qs;
     my @ids = grep { defined && length } map { ref $_ eq 'HASH' ? $_->{id} : undef } @{ $p->{units} };
     my @missing = grep { $text !~ /(?<![A-Za-z0-9_-])\Q$_\E(?![A-Za-z0-9_-])/i } @ids;
-    return undef unless @missing;
-    return $self->result->block("[dev-flow] \"" . PLAN_HEADER . "\" 질문의 질문 문장에 다음 단위가 없습니다: "
+    my @cmds = grep { defined && length } map { ref $_ eq 'HASH' ? $_->{cmd} : undef } @{ $p->{commands} // [] };
+    my @no_cmd = grep { index($text, $_) < 0 } @cmds;
+    return undef unless @missing || @no_cmd;
+    my @msg;
+    push @msg, "\"" . PLAN_HEADER . "\" 질문의 질문 문장에 다음 단위가 없습니다: "
         . join(', ', @missing) . ". 질문 창이 열리면 본문이 가려지므로, 질문 문장에 단위마다 한 줄씩 "
-        . "`단위: 하는 일` 꼴로 요약을 넣어 다시 물어 주세요. \"E1-E3\" 같은 범위 표기는 인정하지 않으므로 단위마다 따로 한 줄씩 씁니다.");
+        . "`단위: 하는 일` 꼴로 요약을 넣어 다시 물어 주세요. \"E1-E3\" 같은 범위 표기는 인정하지 않으므로 단위마다 따로 한 줄씩 씁니다."
+        if @missing;
+    push @msg, "\"" . PLAN_HEADER . "\" 질문의 질문 문장에 다음 프로젝트 명령이 없습니다: "
+        . join(', ', map { "`$_`" } @no_cmd) . ". 사용자가 질문 창에서 승인할 명령을 볼 수 있게, 질문 문장에 선언한 명령을 글자 그대로 넣어 다시 물어 주세요."
+        if @no_cmd;
+    return $self->result->block(join ' ', '[dev-flow]', @msg);
 }
 
 # 저장된 계획서가 검사 때와 같은지 봅니다. 경로나 MD5가 없거나 파일을 읽지 못하면 거짓입니다.
@@ -248,12 +260,39 @@ sub signal {
             . join "\n", map { "- $_" } @err);
     }
 
+    my $root = $self->repo_root($ctx->cwd);
+    if (defined(my $bad = _base_error($root, $plan->{base}))) {
+        $state->del('plan');
+        return $r->add_context("[dev-flow] 계획서 검사에서 고칠 점이 있습니다. 고친 뒤 다시 `: dev-flow plan $arg`를 실행합니다.\n- $bad");
+    }
+
+    my $commands = $plan->{commands} // [];
     $state->set(plan => { path => $path, units => $plan->{units}, full_test => $plan->{full_test},
-        base => $plan->{base}, root => $self->repo_root($ctx->cwd), md5 => _md5($text), approved => 0 });
+        base => $plan->{base}, commands => $commands, root => $root, md5 => _md5($text), approved => 0 });
     return $r->add_context("[dev-flow] 계획서가 검사를 통과했습니다: $path\n진행 순서:\n"
         . $self->order_text($plan)
         . "\n전체 테스트: $plan->{full_test}\n"
+        . _commands_text($commands)
         . how_to_approve());
+}
+
+# 기준 폴더가 있으면 <루트>/<기준 폴더>가 실제 폴더여야 합니다. 아니면 오류 문구, 맞거나 검사할 수 없으면 undef입니다.
+# 프로젝트 폴더에 git init을 해서 루트가 바뀌면 옛 루트 기준의 기준 폴더가 어긋나므로 여기서 알립니다.
+sub _base_error {
+    my ($root, $base) = @_;
+    return undef unless defined $base && length $base && defined $root && length $root;
+    return undef if -d encode_utf8("$root/$base");
+    return "기준 폴더 '${base}'가 지금 저장소 루트(${root}) 아래에 없습니다(${root}/${base}가 폴더가 아닙니다). "
+        . '루트는 git 최상위 폴더(git 저장소가 아니면 지금 cwd)입니다. 기준 폴더를 루트 기준으로 고치거나 지웁니다';
+}
+
+# 통과 안내의 프로젝트 명령 목록과 승인 질문 안내입니다. 명령이 없으면 빈 문자열입니다.
+sub _commands_text {
+    my ($commands) = @_;
+    return '' unless @$commands;
+    return "프로젝트 명령(승인하면 그 단위를 맡은 서브에이전트만 실행할 수 있습니다):\n"
+        . join('', map { "- `$_->{cmd}` (" . join(', ', @{ $_->{units} }) . ")\n" } @$commands)
+        . "승인 질문 문장에 프로젝트 명령을 하나씩 글자 그대로 넣어 사용자가 질문 창에서 확인하게 합니다.\n";
 }
 
 # 진행 순서: 선행 깊이마다 한 줄. 같은 줄의 단위는 동시에 진행할 수 있습니다.

@@ -421,8 +421,7 @@ my $RUN = 'prove -l t/a.t; echo "dev-flow-exit=$?"';
     like $msg, qr/U1/, '맡은 단위를 알림';
     like $msg, qr/lib\/A\.pm, t\/a\.t/, '고칠 수 있는 파일 목록';
     like $msg, qr/red.*green.*refactor/s, 'TDD 순서 안내';
-    like $msg, qr/^\Q$RUN\E$/m, '테스트 실행 명령 형식 안내';
-    unlike $msg, qr/cd /, '기준 폴더가 없으면 실행 명령에 cd가 없음 (F7)';
+    like $msg, qr/^\Qcd $work && $RUN\E$/m, '테스트 실행 명령 형식 안내: 루트를 알면 기준 폴더가 없어도 루트 절대 경로로 cd (P3)';
     like $msg, qr/: dev-flow done U1/, '끝낼 때 보낼 신호 안내';
 
     # 다른 에이전트, 맡기지 않은 단위, 없는 단위
@@ -905,7 +904,9 @@ my $BASE_RUN = 'cd plugins/daedalus && prove -l t/a.t; echo "dev-flow-exit=$?"';
     agent_pre('general-purpose', ': dev-flow unit U1');
     sub_start('b1');
     my $msg = as_signal('b1', ': dev-flow unit U1');
-    like $msg, qr/^\Q$BASE_RUN\E$/m, '기준 폴더가 있으면 실행 명령에 cd <기준 폴더>';
+    like $msg, qr/^\Qcd $work\/plugins\/daedalus && $RUN\E$/m,
+        '기준 폴더가 있으면 cwd가 루트여도 실행 명령에 cd <루트>/<기준 폴더> 절대 경로 (P3)';
+    unlike $msg, qr/^cd plugins\/daedalus/m, '상대 경로 cd는 안내하지 않음 (P3)';
     like $msg, qr/기준 폴더/, '기준 폴더를 안내';
 
     is as_write('b1', "$work/plugins/daedalus/t/a.t")->{code}, 0, 'cwd/기준 폴더/계획 파일과 같으면 통과';
@@ -1235,6 +1236,120 @@ my $ROOT_RUN = 'prove -l t/a.t; echo "dev-flow-exit=$?"';
     unlike $err, qr/dev-flow-exit/, '문서 단위에는 테스트 실행 명령 예가 없음';
     unlike $err, qr/읽어서 확인;/, '문서 단위의 확인 방법을 명령처럼 보여 주지 않음';
     like as_bash('c1', 'rm -rf tmp')->{err}, qr/dev-flow-exit/, '코드 단위는 테스트 실행 명령 예를 보여 줌';
+}
+
+# =========================== P3: 단위별 프로젝트 명령, 테스트 안내는 절대 경로 ===========================
+
+# plan.commands는 Plan 단계가 저장합니다. 여기서는 계획 상태에 직접 넣습니다.
+sub cmd_plan {
+    return { %{ sample_plan() }, commands => [
+        { cmd => 'adb shell input tap',        units => ['U1', 'U9'] },
+        { cmd => 'adb shell uiautomator dump', units => ['U2'] },
+        { cmd => 'adb pull',                   units => ['U1'] },
+    ] };
+}
+
+# ---- subagent_bash_ok: 추가 목록(선택 인자)도 같은 규칙으로 판정 ----
+{
+    my $p = Harness::DevFlow::Phase::Implement->new(config => Harness::Config->new);
+    my $extra = ['adb shell input tap'];
+    ok $p->subagent_bash_ok('adb shell input tap 100 200', $extra), '추가 목록의 앞부분과 낱말 단위로 맞으면 허용';
+    ok $p->subagent_bash_ok('adb shell input tap', $extra), '앞부분과 정확히 같아도 허용';
+    ok !$p->subagent_bash_ok('adb shell input tap 100 200'), '추가 목록 없이 부르면(기존 호출) 막음';
+    ok !$p->subagent_bash_ok('adb shell input tap 100 200', []), '빈 추가 목록이면 막음';
+    ok $p->subagent_bash_ok('mkdir x', $extra), '추가 목록이 있어도 전역 허용 목록은 그대로';
+    ok $p->subagent_bash_ok('adb shell input tap 1 2 && adb shell input tap 3 4 && mkdir x', $extra), '추가 목록 조각과 전역 허용 조각을 이어도 허용';
+    ok $p->subagent_bash_ok('adb shell input tap 1 2 2>&1', $extra), '지워도 되는 리다이렉션은 괜찮음';
+    ok !$p->subagent_bash_ok($_, $extra), "추가 목록도 같은 규칙으로 막음: $_" for
+        'adb shell input tapx 1', 'adb shell', 'adb shell input', 'adb shell input tap 1 2 > out.txt',
+        'adb shell input tap $(rm -rf x)', 'adb shell input tap `id`', 'adb shell input tap 1; rm -rf x',
+        'adb shell input tap 1 | sh', 'adb shell input tap <(x)', 'adb shell input tap 1 < in.txt';
+}
+
+# ---- 서브에이전트: 맡은 단위에 선언된 명령만 실행 ----
+{
+    local $home = new_home();
+    seed(phase => 'implement', plan => cmd_plan());
+    agent_pre('general-purpose', ': dev-flow unit U1');
+    sub_start('p1');
+    my $msg = as_signal('p1', ': dev-flow unit U1');
+    like $msg, qr/프로젝트 명령\(adb shell input tap, adb pull\)/, '단위 안내에 이 단위가 쓸 수 있는 프로젝트 명령';
+    unlike $msg, qr/uiautomator/, '다른 단위의 프로젝트 명령은 안내하지 않음';
+
+    is as_bash('p1', 'adb shell input tap 100 200')->{code}, 0, '맡은 단위에 선언된 명령은 통과';
+    is as_bash('p1', 'adb pull /sdcard/s.png')->{code}, 0, '맡은 단위에 선언된 다른 명령도 통과';
+    is as_bash('p1', 'adb shell input tap 1 2 && mkdir x')->{code}, 0, '선언한 명령과 전역 허용 명령을 이어도 통과';
+    my $r = as_bash('p1', 'adb shell uiautomator dump');
+    is $r->{code}, 2, '다른 단위에 선언된 명령은 막음';
+    like $r->{err}, qr/프로젝트 명령\(adb shell input tap, adb pull\)/, '막을 때 이 단위가 쓸 수 있는 프로젝트 명령을 보여 줌';
+    is as_bash('p1', $_)->{code}, 2, "선언한 명령도 전역 금지는 그대로: $_" for
+        'adb shell input tap 1 2 > /sdcard/x', 'adb shell input tap $(id)', 'adb shell input tap 1; rm -rf x', 'adb shell', 'adb shell input tapx';
+
+    # U2는 자기 명령만
+    seed(phase => 'implement', plan => cmd_plan(), work => { U2 => { status => 'active', agent => 'p2' } });
+    is as_bash('p2', 'adb shell uiautomator dump')->{code}, 0, 'U2는 U2에 선언된 명령 통과';
+    like as_bash('p2', 'adb shell input tap 1 2')->{err}, qr/프로젝트 명령\(adb shell uiautomator dump\)/, 'U2는 U1 명령을 막고 U2 명령을 보여 줌';
+
+    # 선언된 명령이 없는 단위
+    seed(phase => 'implement', plan => cmd_plan(),
+        work => { map({ ($_ => { status => 'done' }) } qw(U1 U2)), U3 => { status => 'active', agent => 'p3' } });
+    $r = as_bash('p3', 'adb shell input tap 1 2');
+    is $r->{code}, 2, '선언된 명령이 없는 단위는 막음';
+    unlike $r->{err}, qr/프로젝트 명령/, '쓸 수 있는 프로젝트 명령이 없으면 문구에서 생략';
+    unlike as_signal('p3', ': dev-flow unit U3'), qr/프로젝트 명령/, '쓸 수 있는 프로젝트 명령이 없으면 단위 안내에서 생략';
+
+    # 메인 세션은 선언한 명령도 실행할 수 없음 (MainPolicy는 그대로)
+    is bash_pre('adb shell input tap 100 200')->{code}, 2, '메인 세션은 선언한 명령도 실행할 수 없음';
+    is bash_pre('adb shell uiautomator dump')->{code}, 2, '메인 세션은 다른 단위에 선언된 명령도 실행할 수 없음';
+
+    ok !-e "$home/.claude/harness/logs/errors.log", '훅 실행 중 오류 기록이 없음 (프로젝트 명령)'
+        or diag do { open my $fh, '<', "$home/.claude/harness/logs/errors.log"; local $/; <$fh> };
+}
+
+# ---- commands가 없거나 꼴이 틀린 오래된 상태는 그대로 동작 ----
+{
+    local $home = new_home();
+    for my $plan (sample_plan(), { %{ sample_plan() }, commands => 'x' },
+                  { %{ sample_plan() }, commands => [ 'adb', { cmd => 'adb shell input tap' }, { units => ['U1'] }, { cmd => 'adb pull', units => 'U1' } ] }) {
+        seed(phase => 'implement', plan => $plan, work => { U1 => { status => 'active', agent => 'o1' } });
+        my $r = as_bash('o1', 'adb shell input tap 1 2');
+        is $r->{code}, 2, '선언된 명령이 없는(또는 꼴이 틀린) 상태에서는 막음';
+        unlike $r->{err}, qr/프로젝트 명령/, '프로젝트 명령 문구 없음';
+        is as_bash('o1', 'mkdir x')->{code}, 0, '전역 허용 목록은 그대로';
+        unlike as_signal('o1', ': dev-flow unit U1'), qr/프로젝트 명령/, '단위 안내에도 프로젝트 명령 없음';
+    }
+    ok !-e "$home/.claude/harness/logs/errors.log", '훅 실행 중 오류 기록이 없음 (오래된 상태)'
+        or diag do { open my $fh, '<', "$home/.claude/harness/logs/errors.log"; local $/; <$fh> };
+}
+
+# ---- 테스트 실행 안내: 루트를 알면 cwd와 상관없이 절대 경로 ----
+{
+    my $st = Harness::Store->new(session => '')->scope('DevFlow');
+    $st->set(plan => { %{ sample_plan() }, base => 'plugins/daedalus' });
+    is $phase->cd_prefix($st), 'cd plugins/daedalus && ', '루트를 모르면(ctx 없음) 기준 폴더 상대 경로';
+    $st->set(plan => sample_plan());
+    is $phase->cd_prefix($st), '', '루트도 기준 폴더도 없으면 cd 없음';
+}
+{
+    local $home = new_home();
+    my $top = $work;
+    seed(phase => 'implement', plan => root_plan($top));
+    agent_pre('general-purpose', ': dev-flow unit U1');
+    my $start = sub_start('k1');    # cwd가 루트
+    like ctx_of($start), qr/\Qcd $top\/plugins\/daedalus && <단위 테스트 명령>\E/, 'SubagentStart 안내도 cwd가 루트일 때 절대 경로';
+    my $msg = as_signal('k1', ': dev-flow unit U1');
+    like $msg, qr/^\Qcd $top\/plugins\/daedalus && $ROOT_RUN\E$/m, 'cwd가 루트여도 실행 명령 안내는 절대 경로로 cd';
+    unlike $msg, qr/^cd plugins\/daedalus/m, '상대 경로 cd는 안내하지 않음';
+    is as_write('k1', "$top/plugins/daedalus/t/a.t")->{code}, 0, 'red에서 테스트 파일을 씀';
+    {
+        local $work = "$top/docs";    # 서브에이전트가 다른 폴더로 옮김
+        make_path($work);
+        is as_run('k1', "cd plugins/daedalus && $ROOT_RUN", "cd: no such file or directory\ndev-flow-exit=1\n"), '',
+            '실패한 cd 뒤 echo가 찍은 종료 코드(cd 대상이 기준 폴더가 아님)는 기록하지 않음';
+        is unit_of('U1')->{tdd}{stage}, 'red', '기록하지 않았으니 단계 그대로';
+        like as_run('k1', "cd $top/plugins/daedalus && $ROOT_RUN", "not ok\ndev-flow-exit=1\n"), qr/지금 단계: green/,
+            '안내한 절대 경로 명령은 다른 폴더에서 실행해도 기록';
+    }
 }
 
 done_testing;

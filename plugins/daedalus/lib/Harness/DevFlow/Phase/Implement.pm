@@ -14,8 +14,11 @@ package Harness::DevFlow::Phase::Implement;
 #   그래서 기준 폴더 바깥 파일(예: ../../README.md)도 루트 안이면 고칠 수 있습니다.
 #   Bash는 읽기 전용, 그 단위의 테스트 실행 명령, 설정 subagent_bash_allow의 앞부분과 맞는 조각(준비와 검사 명령),
 #   설정 subagent_heredoc_allow의 앞부분을 heredoc으로 실행하는 명령(예: ego-browser nodejs <<'JS' … JS)만 실행할 수 있습니다.
-#   테스트는 `[cd <기준 폴더> && ]<단위 테스트 명령>; echo "dev-flow-exit=$?"` 형식으로 실행하고(기준 폴더가 있으면 cd가 꼭 있어야 하고,
-#   cd 대상은 <루트>/<기준 폴더>와 같아야 함), stdout의 마지막 줄 `dev-flow-exit=숫자`를 읽어 단계를 옮깁니다.
+#   계획의 프로젝트 명령(plan.commands)은 그 명령을 선언한 단위를 맡은 서브에이전트에게만 같은 규칙의 앞부분으로 더합니다.
+#   메인 세션은 선언한 명령도 실행할 수 없습니다(MainPolicy가 판정).
+#   테스트는 `[cd <폴더> && ]<단위 테스트 명령>; echo "dev-flow-exit=$?"` 형식으로 실행하고(기준 폴더가 있으면 cd가 있거나 cwd가
+#   기준 폴더여야 하고, cd 대상은 <루트>/<기준 폴더>와 같아야 함), stdout의 마지막 줄 `dev-flow-exit=숫자`를 읽어 단계를 옮깁니다.
+#   안내하는 폴더는 루트를 알면 늘 <루트>/<기준 폴더>의 절대 경로입니다.
 #   비교 전에 2>&1, >/dev/null 같은 리다이렉션은 지웁니다.
 #   release 신호(메인 세션): 진행 중 단위를 todo로 되돌리고 묶여 있던 에이전트를 실행 중 목록에서 뺍니다(TDD 기록은 남김).
 #   plan 신호(메인 세션): 계획 단계로 돌아가 다시 검사와 승인을 받습니다. work는 남겨 이름이 같은 단위는 상태를 이어 가고,
@@ -340,8 +343,9 @@ sub late_assignment {
 }
 
 # 테스트 실행 명령: `[cd <폴더> && ]<단위 테스트 명령>; echo "dev-flow-exit=$?"`
-# 폴더는 기준 폴더(상대 경로)입니다. $ctx를 주었고 그 cwd가 루트가 아니면 <루트>/<기준 폴더>의 절대 경로로 씁니다
-# (기준 폴더가 없으면 루트).
+# $ctx로 루트를 알면 cwd와 상관없이 늘 <루트>/<기준 폴더>(기준 폴더가 없으면 루트)의 절대 경로로 cd 합니다.
+# 상대 경로로 쓰면 서브에이전트가 다른 폴더로 옮긴 뒤 cd가 실패하기 때문입니다.
+# 루트를 모르면(ctx 없음) 기준 폴더 상대 경로를 쓰고, 기준 폴더도 없으면 cd를 붙이지 않습니다.
 sub run_command {
     my ($self, $state, $unit, $ctx) = @_;
     return $self->cd_prefix($state, $ctx) . "$unit->{test}; echo \"dev-flow-exit=\$?\"";
@@ -349,14 +353,32 @@ sub run_command {
 
 sub cd_prefix {
     my ($self, $state, $ctx) = @_;
-    my $base = $self->base($state);
     my $root = $ctx ? $self->root($ctx, $state) : undef;
-    my $cwd  = $ctx ? _abs(undef, $ctx->cwd // '') : undef;
-    if (defined $root && !(defined $cwd && $cwd eq $root)) {
-        my $dir = $self->test_dir($state, $root);
-        return 'cd ' . ($dir =~ m{^[\w./+@%,:=-]+$} ? $dir : $dir =~ /'/ ? qq{"$dir"} : "'$dir'") . ' && ' if defined $dir;
-    }
+    my $dir  = $self->test_dir($state, $root);
+    return 'cd ' . ($dir =~ m{^[\w./+@%,:=-]+$} ? $dir : $dir =~ /'/ ? qq{"$dir"} : "'$dir'") . ' && ' if defined $dir;
+    my $base = $self->base($state);
     return length $base ? "cd $base && " : '';
+}
+
+# 이 단위가 쓸 수 있는 프로젝트 명령(plan.commands 중 units에 이 단위가 든 항목의 cmd, 계획 순서)입니다.
+# commands가 없거나 꼴이 틀린 항목(오래된 상태)은 건너뜁니다. 연속 공백은 하나로 줄입니다.
+sub unit_commands {
+    my ($self, $state, $unit) = @_;
+    my $cmds = $self->plan($state)->{commands};
+    return () unless ref $cmds eq 'ARRAY';
+    my $id = $unit->{id} // '';
+    my %seen;
+    return grep { length && !$seen{$_}++ }
+        map  { join ' ', split ' ', $_->{cmd} }
+        grep { ref $_ eq 'HASH' && defined $_->{cmd} && !ref $_->{cmd} && ref $_->{units} eq 'ARRAY'
+               && grep { defined && $_ eq $id } @{ $_->{units} } } @$cmds;
+}
+
+# 실행할 수 있는 것 목록에 붙이는 문구: ", 이 단위의 프로젝트 명령(a, b)". 없으면 빈 문자열입니다.
+sub unit_commands_text {
+    my ($self, $state, $unit) = @_;
+    my @c = $self->unit_commands($state, $unit);
+    return @c ? ', 이 단위의 프로젝트 명령(' . join(', ', @c) . ')' : '';
 }
 
 # 지워도 되는 리다이렉션(2>&1, >/dev/null 류)을 지웁니다.
@@ -395,7 +417,8 @@ sub unit_brief {
     my $base = $self->base($state);
     $text .= "파일 목록과 테스트 명령은 기준 폴더(`$base`) 기준입니다.\n" if length $base;
     $text .= "Bash는 읽기 전용 명령, " . ($self->is_code($unit) ? '이 단위의 테스트 실행 명령, ' : '')
-        . '준비와 검사 명령(' . join(', ', @{ $self->{sub_allow} }) . ")만 실행할 수 있습니다. 파일은 Write/Edit로 고칩니다.\n";
+        . '준비와 검사 명령(' . join(', ', @{ $self->{sub_allow} }) . ')' . $self->unit_commands_text($state, $unit)
+        . "만 실행할 수 있습니다. 파일은 Write/Edit로 고칩니다.\n";
     if ($self->is_code($unit)) {
         my $run = $self->run_command($state, $unit, $ctx);
         $text .= <<"EOF";
@@ -446,21 +469,24 @@ sub check_subagent_bash {
     my ($self, $ctx, $state, $unit, $flow) = @_;
     my $cmd = $ctx->bash_command;
     return undef if $self->is_test_run($state, $self->root($ctx, $state, $flow), $ctx->cwd, $unit, $cmd);
-    return undef if $self->subagent_bash_ok($cmd);
+    return undef if $self->subagent_bash_ok($cmd, [ $self->unit_commands($state, $unit) ]);
     my $code = $self->is_code($unit);
     my $red  = $code && $self->tdd($state, $unit->{id})->stage eq 'red';
     # 문서와 설정 단위의 확인 방법(예: 읽어서 확인)은 명령이 아니므로 테스트 실행 명령 예를 보여 주지 않습니다.
     my $run = $code ? '이 단위의 테스트 실행 명령(`' . ($unit->{test} ? $self->run_command($state, $unit, $ctx) : '없음') . '`), ' : '';
     return $self->result->block("[dev-flow] $unit->{id}: `$cmd`은 서브에이전트가 실행할 수 없는 명령입니다. "
-        . "실행할 수 있는 것: 읽기 전용 명령, ${run}준비와 검사 명령(" . join(', ', @{ $self->{sub_allow} }) . '). '
+        . "실행할 수 있는 것: 읽기 전용 명령, ${run}준비와 검사 명령(" . join(', ', @{ $self->{sub_allow} }) . ')'
+        . $self->unit_commands_text($state, $unit) . '. '
         . '파일은 Write/Edit로 고칩니다. 꼭 필요한 명령이면 메인 세션에 요청합니다.'
         . ($red ? ' red 단계에서는 테스트를 쓰고 실행하는 일만 합니다.' : ''));
 }
 
 # 서브에이전트가 실행해도 되는 명령인지 봅니다: 읽기 전용이거나, 모든 조각(&&, ||, ;, |, & 로 나눔)이
 # 읽기 전용이거나 subagent_bash_allow의 앞부분과 낱말 단위로 맞아야 합니다. 리다이렉션과 명령 치환은 막습니다.
+# $extra(선택, 배열 참조)는 같은 규칙으로 더 허용할 앞부분입니다(맡은 단위의 프로젝트 명령).
 sub subagent_bash_ok {
-    my ($self, $cmd) = @_;
+    my ($self, $cmd, $extra) = @_;
+    my @allow = (@{ $self->{sub_allow} }, ref $extra eq 'ARRAY' ? grep { defined && length } @$extra : ());
     return 0 unless defined $cmd && $cmd =~ /\S/;
     return 1 if $self->subagent_heredoc_ok($cmd);
     return 1 if $self->{bash}->is_read_only($cmd);
@@ -472,7 +498,7 @@ sub subagent_bash_ok {
         next unless length $s;
         next if $self->{bash}->is_read_only($s);
         $s = _ego_cli_normalize($s);
-        return 0 unless grep { $s eq $_ || index($s, "$_ ") == 0 } @{ $self->{sub_allow} };
+        return 0 unless grep { $s eq $_ || index($s, "$_ ") == 0 } @allow;
     }
     return 1;
 }
