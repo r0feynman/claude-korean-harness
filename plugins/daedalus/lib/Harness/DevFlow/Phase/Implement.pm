@@ -21,6 +21,8 @@ package Harness::DevFlow::Phase::Implement;
 #   안내하는 폴더는 루트를 알면 늘 <루트>/<기준 폴더>의 절대 경로입니다.
 #   비교 전에 2>&1, >/dev/null 같은 리다이렉션은 지웁니다.
 #   release 신호(메인 세션): 진행 중 단위를 todo로 되돌리고 묶여 있던 에이전트를 실행 중 목록에서 뺍니다(TDD 기록은 남김).
+#   reset 신호(메인 세션): 끝나지 않은 코드 단위의 TDD 단계를 red로 되돌립니다(묶인 에이전트와 상태는 그대로).
+#   테스트 실행 결과는 종료 코드와 함께 stdout을 TddUnit record_run에 넘깁니다(red에서 돌지 않은 실패를 알아봄).
 #   plan 신호(메인 세션): 계획 단계로 돌아가 다시 검사와 승인을 받습니다. work는 남겨 이름이 같은 단위는 상태를 이어 가고,
 #   다시 구현 단계에 들어올 때(enter) 계획에서 사라진 단위의 work를 지웁니다.
 #   완료: `: dev-flow done <단위>`로 단위를 끝내고(코드 단위는 TddUnit can_finish를 통과해야 함), 모두 끝나면 메인 세션이
@@ -39,7 +41,7 @@ use constant STATUS_LABEL => { todo => '대기', active => '진행 중', done =>
 
 sub name    { 'implement' }
 my %SIGNAL = (unit => 'signal_unit', done => 'signal_done', complete => 'signal_complete',
-              release => 'signal_release', plan => 'signal_plan');
+              release => 'signal_release', reset => 'signal_reset', plan => 'signal_plan');
 sub signals { sort keys %SIGNAL }
 
 my %PATH_TOOL = map { $_ => 1 } qw(Write Edit MultiEdit NotebookEdit);
@@ -218,6 +220,7 @@ sub rules {
 6. 계획서와 문서 고치기, 커밋, 테스트 실행은 메인 세션이 직접 해도 됩니다.
 7. 계획을 고치려면 계획서를 고친 뒤 `: dev-flow plan <경로>`를 실행합니다. 계획 단계로 돌아가 다시 검사와 승인을 받고, 이름이 같은 단위는 상태를 이어 갑니다.
 8. 서브에이전트가 멈췄거나 응답이 없어 단위가 묶여 있으면 `: dev-flow release <단위>`로 대기로 되돌린 뒤 다시 맡깁니다.
+9. 돌지 않은 테스트(문법 오류, 수집 실패)로 red를 넘긴 코드 단위는 `: dev-flow reset <단위>`로 red로 되돌립니다(묶인 에이전트는 그대로).
 EOF
 }
 
@@ -593,7 +596,7 @@ sub after_bash {
         . '출력(stdout)의 마지막 줄이 이 줄이어야 합니다. 테스트는 `' . $self->run_command($state, $unit, $ctx) . '`로 다시 실행합니다.')
         unless defined $code;
     my $tdd = $self->tdd($state, $unit->{id});
-    my $msg = $tdd->record_run($code);
+    my $msg = $tdd->record_run($code, $self->stdout_of($ctx));
     $self->save_work($state);
     return $r->add_context("[dev-flow] $unit->{id} 테스트 결과(종료 코드 $code): $msg 지금 단계: " . $tdd->stage);
 }
@@ -601,11 +604,18 @@ sub after_bash {
 # 종료 코드: tool_response의 stdout(stderr 제외)에서 비어 있지 않은 마지막 줄이 정확히 `dev-flow-exit=숫자`일 때만 읽습니다.
 sub exit_code {
     my ($self, $ctx) = @_;
-    my $resp = $ctx->get('tool_response');
-    my $out = ref $resp eq 'HASH' ? $resp->{stdout} : $resp;
-    return undef unless defined $out && !ref $out;
+    my $out = $self->stdout_of($ctx);
+    return undef unless defined $out;
     my ($last) = grep { /\S/ } reverse split /\n/, $out;
     return (defined $last && $last =~ /^\s*dev-flow-exit=(\d+)\s*$/) ? $1 : undef;
+}
+
+# tool_response의 stdout 문자열(stderr 제외)입니다. 문자열이 아니면 undef입니다.
+sub stdout_of {
+    my ($self, $ctx) = @_;
+    my $resp = $ctx->get('tool_response');
+    my $out = ref $resp eq 'HASH' ? $resp->{stdout} : $resp;
+    return (defined $out && !ref $out) ? $out : undef;
 }
 
 # ---- 단위 끝내기 (done 신호) ----
@@ -692,6 +702,27 @@ sub signal_release {
         . (defined $agent ? " 묶여 있던 서브에이전트($agent)는 실행 중 목록에서 뺐습니다." : '')
         . ($self->is_code($unit) ? ' TDD 기록(지금 단계 ' . $self->tdd($state, $id)->stage . ')은 남아 다음 에이전트가 이어 받습니다.' : '')
         . "\n" . $self->ready_text($state));
+}
+
+# ---- 코드 단위의 TDD 단계를 red로 되돌리기 (reset 신호, 메인 세션) ----
+# 사용자 승인 없이 처리합니다(규칙이 더 엄격해지는 쪽). 묶인 에이전트와 상태(active/todo)는 그대로 둡니다.
+sub signal_reset {
+    my ($self, $ctx, $state, $flow, $id) = @_;
+    my $r = $self->result;
+    return $r->add_context('[dev-flow] `: dev-flow reset`은 메인 세션만 보냅니다. 서브에이전트는 테스트가 돌지 않은 사정을 보고합니다.')
+        if $ctx->is_subagent;
+    return $r->add_context('[dev-flow] 단위 이름이 없습니다. `: dev-flow reset <단위>`로 보냅니다.') unless defined $id && length $id;
+    my $unit = $self->unit($state, $id) or return $r->add_context('[dev-flow] ' . $self->not_in_plan($state, $id));
+    return $r->add_context("[dev-flow] `$id`은 코드 단위가 아닙니다. TDD 단계가 없는 단위라 되돌리지 않습니다.")
+        unless $self->is_code($unit);
+    my $done = "[dev-flow] `$id`은 이미 끝났습니다. 끝난 단위는 되돌리지 않습니다.";
+    return $r->add_context($done) if $self->unit_status($state, $id) eq 'done';
+    my $tdd = $self->tdd($state, $id);
+    return $r->add_context($done) unless $tdd->reset;
+    $self->save_work($state);
+    return $r->add_context("[dev-flow] 작업 단위 ${id}의 TDD 단계를 red로 되돌렸습니다. "
+        . '테스트 파일 잠금이 풀리고 구현 파일은 다시 잠깁니다. '
+        . '구현이 이미 테스트를 통과시키면 새 실패 테스트를 더해야 red를 확인할 수 있습니다.');
 }
 
 # ---- 계획 수정 (plan 신호, 메인 세션) ----

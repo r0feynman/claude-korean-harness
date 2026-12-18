@@ -138,7 +138,7 @@ sub on_pre_tool_use {
         }
         return undef if $self->current($state)->handles_signal($act);    # PostToolUse에서 처리
         return $self->result->block("[dev-flow] `$act` 신호는 지금 단계(" . $self->current($state)->name
-            . ")에서 쓸 수 없습니다. 공통 신호: task, requirement <제목>, deliverable <제목>, cancel. 인터뷰 단계 신호: table, point. 계획 단계 신호: plan <경로>. 구현 단계 신호: unit <단위>, done <단위>, release <단위>, complete, plan <경로>.");
+            . ")에서 쓸 수 없습니다. 공통 신호: task, requirement <제목>, deliverable <제목>, cancel. 인터뷰 단계 신호: table, point. 계획 단계 신호: plan <경로>. 구현 단계 신호: unit <단위>, done <단위>, release <단위>, reset <단위>, complete, plan <경로>.");
     }
     return $self->result->block("[dev-flow] 신호처럼 보이지만 신호로 처리하지 않고 막았습니다. "
         . "신호는 다른 명령과 함께 쓰지 않습니다. `: dev-flow ...` 한 줄만 따로 실행합니다. "

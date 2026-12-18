@@ -165,4 +165,127 @@ binmode Test::More->builder->$_, ':encoding(UTF-8)' for qw(output failure_output
     ok length($msg), 'done: 안내 문장';
 }
 
+# ---- red: 테스트가 실제로 돌지 않은 실패(문법 오류, 수집 실패)는 red로 인정하지 않음 ----
+{
+    my @not_run = (
+        # prove
+        "t/a.t .. No subtests run\n",
+        "t/a.t .. Dubious, test returned 255 (wstat 65280, 0xff00)\n",
+        "Execution of t/a.t aborted due to compilation errors.\n",
+        "BEGIN failed--compilation aborted at t/a.t line 3.\nCompilation failed in require at t/a.t line 3.\n",
+        "syntax error at t/a.t line 10, near \"ok (\"\n",
+        # pytest
+        "=== 1 error during collection ===\n",
+        "!!! Interrupted: 2 errors during collection !!!\n",
+        "ERROR collecting tests/test_x.py\n",
+        "no tests ran in 0.01s\n",
+        "collected 0 items\n",
+        # 공통
+        "  File \"x.py\", line 3\nSyntaxError: invalid syntax\n",
+        "Compilation Error: unexpected token\n",
+        "src/a.ts: compilation error\n",
+    );
+    for my $out (@not_run) {
+        my %h;
+        my $u = Harness::DevFlow::TddUnit->new(data => \%h);
+        $u->edited('t/a.t');
+        my $msg = $u->record_run(1, $out);
+        (my $name = $out) =~ s/\n.*//s;
+        is $u->stage, 'red', "red: 돌지 않은 실패는 red에 머묾: $name";
+        like $msg, qr/테스트가 실제로 돌지 않았습니다/, "red: 돌지 않은 실패 안내: $name";
+        is $h{test_edited}, 1, "red: 돌지 않은 실패 뒤에도 test_edited 유지: $name";
+    }
+
+    # 일반 실패 출력은 그대로 green으로 넘어감
+    for my $out (
+        "t/a.t .. 1/3 \n#   Failed test 'x'\nFailed 1/3 subtests\n",
+        "E   ModuleNotFoundError: No module named 'foo'\n=== 1 failed in 0.02s ===\n",
+        "collected 3 items\n=== 1 failed, 2 passed ===\n",
+        "",
+        undef,
+    ) {
+        my %h;
+        my $u = Harness::DevFlow::TddUnit->new(data => \%h);
+        $u->edited('t/a.t');
+        my $msg = $u->record_run(1, $out);
+        my $name = defined $out ? ($out =~ /^(.*)/ ? $1 : '') : 'undef';
+        is $u->stage, 'green', "red: 일반 실패는 green으로: $name";
+        like $msg, qr/red를 확인/, "red: 일반 실패는 red 확인 안내: $name";
+    }
+
+    # 종료 코드 0이면 표시가 있어도 돌지 않은 실패로 보지 않음(이미 통과 안내)
+    {
+        my $u = Harness::DevFlow::TddUnit->new(data => {});
+        $u->edited('t/a.t');
+        my $msg = $u->record_run(0, "collected 0 items\n");
+        is $u->stage, 'red', 'red: 종료 코드 0은 red에 머묾';
+        like $msg, qr/이미 통과/, 'red: 종료 코드 0은 이미 통과 안내';
+    }
+
+    # red_untested가 먼저
+    {
+        my $u = Harness::DevFlow::TddUnit->new(data => {});
+        my $msg = $u->record_run(1, "syntax error at t/a.t line 1\n");
+        is $u->stage, 'red', 'red: 테스트 수정 전에는 red에 머묾';
+        like $msg, qr/먼저 실패하는 테스트를 쓰고 실행/, 'red: 테스트 수정 전 안내가 먼저';
+    }
+
+    # 126, 127 처리가 먼저
+    for my $code (126, 127) {
+        my $u = Harness::DevFlow::TddUnit->new(data => {});
+        $u->edited('t/a.t');
+        my $msg = $u->record_run($code, "syntax error at t/a.t line 1\n");
+        is $u->stage, 'red', "red: 종료 코드 ${code}는 red에 머묾(출력 있음)";
+        like $msg, qr/테스트 명령을 실행하지 못했습니다/, "red: 종료 코드 ${code} 안내가 먼저";
+    }
+
+    # 돌지 않은 실패 뒤 정상 실패는 green으로
+    {
+        my $u = Harness::DevFlow::TddUnit->new(data => {});
+        $u->edited('t/a.t');
+        $u->record_run(255, "Dubious, test returned 255\n");
+        is $u->stage, 'red', 'red: 컴파일 오류 뒤 red';
+        $u->record_run(1, "Failed 1/3 subtests\n");
+        is $u->stage, 'green', 'red: 고친 뒤 정상 실패면 green';
+    }
+}
+
+# ---- green, refactor: 출력과 상관없이 판정은 그대로 ----
+{
+    my %h = (stage => 'green');
+    my $u = Harness::DevFlow::TddUnit->new(data => \%h);
+    my $msg = $u->record_run(1, "syntax error at lib/Foo.pm line 3\n");
+    is $u->stage, 'green', 'green: 컴파일 오류 출력은 그냥 실패';
+    like $msg, qr/아직 실패/, 'green: 실패 안내';
+    $msg = $u->record_run(0, "collected 0 items\n");
+    is $u->stage, 'refactor', 'green: 종료 코드 0이면 출력과 상관없이 refactor로';
+
+    $msg = $u->record_run(1, "Compilation failed in require\n");
+    is $u->stage, 'refactor', 'refactor: 컴파일 오류 출력에도 refactor에 머묾';
+    is $h{stale}, 1, 'refactor: 컴파일 오류 출력은 실패로 stale=1';
+    like $msg, qr/정리 뒤 테스트가 실패/, 'refactor: 실패 안내';
+}
+
+# ---- reset ----
+{
+    for my $start (
+        { stage => 'red',      stale => 0, test_edited => 1 },
+        { stage => 'green',    stale => 0, test_edited => 1 },
+        { stage => 'refactor', stale => 1, test_edited => 1 },
+    ) {
+        my %h = %$start;
+        my $u = Harness::DevFlow::TddUnit->new(data => \%h);
+        ok $u->reset, "reset: $start->{stage}에서 참을 돌려줌";
+        is_deeply \%h, { stage => 'red', stale => 0, test_edited => 0 },
+            "reset: $start->{stage}에서 red로, test_edited와 stale은 0";
+        is(($u->can_edit('lib/Foo.pm'))[0], 0, "reset: $start->{stage} 뒤 구현 파일 잠금");
+        is_deeply [ $u->can_edit('t/a.t') ], [1], "reset: $start->{stage} 뒤 테스트 파일 허용";
+    }
+
+    my %h = (stage => 'done', stale => 0, test_edited => 1);
+    my $u = Harness::DevFlow::TddUnit->new(data => \%h);
+    ok !$u->reset, 'reset: done이면 거짓';
+    is_deeply \%h, { stage => 'done', stale => 0, test_edited => 1 }, 'reset: done이면 상태를 바꾸지 않음';
+}
+
 done_testing;

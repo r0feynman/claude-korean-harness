@@ -6,6 +6,9 @@ package Harness::DevFlow::TddUnit;
 #   refactor: 둘 다 고칠 수 있습니다. 고치면 stale이 되어 테스트를 다시 통과해야 끝낼 수 있습니다.
 #   done:     더 고칠 수 없습니다.
 # 종료 코드 126, 127(명령을 실행하지 못함)은 실패로 보지 않습니다.
+# red 단계에서 출력에 문법 오류나 수집 실패 표시(NOT_RUN_OUTPUT)가 있으면
+# 테스트가 실제로 돌지 않은 실패로 보고 red에 머뭅니다. green, refactor 판정은 출력을 보지 않습니다.
+# reset은 끝나지 않은 단위를 red로 되돌립니다.
 # 상태는 data 해시(stage, stale, test_edited)에 바로 적습니다. 저장은 호출한 쪽이 맡습니다.
 use strict;
 use warnings;
@@ -22,6 +25,25 @@ use constant TEST_NAME => qr{
 # 테스트 명령을 실행하지 못했을 때의 종료 코드입니다.
 use constant NOT_RUN_EXIT => { 126 => 1, 127 => 1 };
 
+# 테스트가 실제로 돌지 않은 실패(문법 오류, 수집 실패)를 알리는 출력 문구입니다.
+# 일반 실패에서도 나오는 문구(ModuleNotFoundError 등)는 넣지 않습니다.
+use constant NOT_RUN_OUTPUT => qr{
+    # prove(Perl)
+      No\ subtests\ run
+    | Dubious,\ test\ returned\ 255\b
+    | aborted\ due\ to\ compilation\ errors
+    | Compilation\ failed
+    | syntax\ error\ at\b
+    # pytest(Python)
+    | \d+\ errors?\ during\ collection
+    | ERROR\ collecting
+    | no\ tests\ ran
+    | collected\ 0\ items
+    # 그 밖의 도구 공통
+    | SyntaxError
+    | (?i:compilation\ error)
+}x;
+
 # 사용자에게 보이는 안내 문장입니다.
 use constant MSG => {
     red_locked      => q{red 단계입니다. 실패하는 테스트를 먼저 쓰고 실행해 실패를 확인해야 구현 파일을 고칠 수 있습니다.},
@@ -29,6 +51,7 @@ use constant MSG => {
     done_locked     => q{이미 끝난 작업 단위입니다. 더 고칠 수 없습니다.},
     red_untested    => q{red 단계입니다. 먼저 실패하는 테스트를 쓰고 실행합니다. 테스트 파일을 고치기 전의 실행 결과는 인정하지 않습니다.},
     not_run         => q{테스트 명령을 실행하지 못했습니다(종료 코드 126, 127). 명령을 확인하고 다시 실행하세요.},
+    red_not_run     => q{테스트가 실제로 돌지 않았습니다(문법 오류나 수집 실패). red로 인정하지 않습니다. 테스트 파일을 고쳐 다시 실행하세요.},
     red_pass        => q{테스트가 이미 통과합니다. 실패하는 테스트를 먼저 쓰세요.},
     red_fail        => q{red를 확인했습니다. 이제 구현 파일을 고쳐 테스트를 통과시키세요(green). 테스트 파일은 잠깁니다.},
     green_fail      => q{테스트가 아직 실패합니다. 구현 파일을 고쳐 통과시키세요.},
@@ -83,10 +106,11 @@ sub edited {
     return;
 }
 
-# 테스트 실행 결과(종료 코드)를 받아 단계를 옮기고 안내 문장을 돌려줍니다.
+# 테스트 실행 결과(종료 코드, 출력)를 받아 단계를 옮기고 안내 문장을 돌려줍니다.
 # 종료 코드가 없으면 실패로 봅니다. 126, 127은 실행하지 못한 것으로 보고 단계를 옮기지 않습니다.
+# 출력(stdout 문자열, 없으면 undef)은 red 단계의 실패가 실제로 돈 테스트의 실패인지 볼 때만 씁니다.
 sub record_run {
-    my ($self, $exit) = @_;
+    my ($self, $exit, $output) = @_;
     my $d     = $self->{data};
     my $stage = $self->stage;
     $exit //= 1;
@@ -97,7 +121,9 @@ sub record_run {
         $d->{stale} = 1 if $stage eq 'refactor';
         return MSG->{not_run};
     }
-    if    ($stage eq 'red'   && !$pass) { $d->{stage} = 'green' }
+    return MSG->{red_not_run}
+        if $stage eq 'red' && !$pass && defined $output && $output =~ NOT_RUN_OUTPUT;
+    if   ($stage eq 'red'   && !$pass) { $d->{stage} = 'green' }
     elsif ($stage eq 'green' &&  $pass) { $d->{stage} = 'refactor'; $d->{stale} = 0 }
     elsif ($stage eq 'refactor')        { $d->{stale} = $pass ? 0 : 1 }
     return MSG->{ $stage . ($pass ? '_pass' : '_fail') };
@@ -114,5 +140,14 @@ sub can_finish {
 }
 
 sub finish { $_[0]{data}{stage} = 'done'; return }
+
+# 단계를 red로 되돌리고 test_edited, stale을 0으로 돌립니다. 끝난(done) 단위는 그대로 두고 거짓을 돌려줍니다.
+sub reset {
+    my ($self) = @_;
+    my $d = $self->{data};
+    return 0 if $d->{stage} eq 'done';
+    @$d{qw(stage test_edited stale)} = ('red', 0, 0);
+    return 1;
+}
 
 1;
