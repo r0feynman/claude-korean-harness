@@ -1352,4 +1352,67 @@ sub cmd_plan {
     }
 }
 
+# ---- R2: 테스트 출력을 record_run에 넘김 (돌지 않은 실패는 red 유지) ----
+{
+    local $home = new_home();
+    seed(phase => 'implement', plan => sample_plan());
+    agent_pre('general-purpose', ': dev-flow unit U1');
+    sub_start('n1');
+    as_signal('n1', ': dev-flow unit U1');
+    is as_write('n1', "$work/t/a.t")->{code}, 0, 'red에서 테스트 파일을 씀';
+    my $msg = as_run('n1', $RUN, "t/a.t .. Dubious, test returned 255 (wstat 65280, 0xff00)\ndev-flow-exit=1\n");
+    is unit_of('U1')->{tdd}{stage}, 'red', '컴파일 오류 출력(Dubious, test returned 255)의 실패는 red 유지';
+    like $msg, qr/돌지 않았습니다/, '테스트가 돌지 않았다고 안내';
+    like $msg, qr/지금 단계: red/, '지금 단계 red';
+    $msg = as_run('n1', $RUN, "t/a.t .. \nnot ok 1 - 새 기능\nFailed 1/1 subtests\ndev-flow-exit=1\n");
+    is unit_of('U1')->{tdd}{stage}, 'green', '정상 실패 출력이면 green으로';
+    like $msg, qr/red를 확인했습니다/, 'red 확인 안내';
+}
+
+# ---- R2: reset 신호 ----
+{
+    local $home = new_home();
+    seed(phase => 'implement', plan => sample_plan(), work => { U2 => { status => 'done', tdd => { stage => 'done', stale => 0, test_edited => 1 } } });
+    agent_pre('general-purpose', ': dev-flow unit U1');
+    sub_start('z1');
+    as_signal('z1', ': dev-flow unit U1');
+    as_write('z1', "$work/t/a.t");
+    as_run('z1', $RUN, "not ok\ndev-flow-exit=1\n");
+    is unit_of('U1')->{tdd}{stage}, 'green', 'reset 전 U1은 green';
+
+    like as_signal('z1', ': dev-flow reset U1'), qr/메인 세션만/, '서브에이전트의 reset은 안내만';
+    is unit_of('U1')->{tdd}{stage}, 'green', '서브에이전트가 보내면 단계를 바꾸지 않음';
+
+    like as_signal(undef, ': dev-flow reset'), qr/단위 이름/, '단위 이름이 없으면 안내';
+    like as_signal(undef, ': dev-flow reset U9'), qr/계획에 없/, '계획에 없는 단위는 안내만';
+    like as_signal(undef, ': dev-flow reset U4'), qr/TDD 단계가 없는 단위/, '코드가 아닌 단위는 안내만';
+    ok !exists unit_of('U4')->{tdd}, '문서 단위에는 TDD 기록을 만들지 않음';
+    like as_signal(undef, ': dev-flow reset U2'), qr/이미 끝났/, '끝난 단위는 되돌리지 않음';
+    is unit_of('U2')->{tdd}{stage}, 'done', '끝난 단위의 단계는 그대로';
+    is unit_of('U2')->{status}, 'done', '끝난 단위의 상태는 그대로';
+
+    my $msg = as_signal(undef, ': dev-flow reset U1');
+    like $msg, qr/U1.*red/s, 'reset 결과를 알림';
+    like $msg, qr/테스트 파일 잠금이 풀리고 구현 파일은 다시 잠깁니다\. 구현이 이미 테스트를 통과시키면 새 실패 테스트를 더해야 red를 확인할 수 있습니다/,
+        '잠금과 새 실패 테스트 안내';
+    is unit_of('U1')->{tdd}{stage}, 'red', '진행 중 코드 단위를 red로 되돌림';
+    is unit_of('U1')->{tdd}{test_edited}, 0, 'test_edited를 0으로';
+    is unit_of('U1')->{tdd}{stale}, 0, 'stale을 0으로';
+    is unit_of('U1')->{status}, 'active', '상태(active)는 그대로';
+    is unit_of('U1')->{agent}, 'z1', '묶인 에이전트는 그대로';
+    is as_write('z1', "$work/lib/A.pm")->{code}, 2, 'reset 뒤 구현 파일은 다시 잠김';
+    is as_write('z1', "$work/t/a.t")->{code}, 0, 'reset 뒤 테스트 파일은 고칠 수 있음';
+
+    $msg = as_signal(undef, ': dev-flow reset U3');
+    like $msg, qr/U3.*red/s, '대기인 코드 단위도 reset';
+    is unit_of('U3')->{tdd}{stage}, 'red', '대기 단위의 단계는 red';
+    ok !defined unit_of('U3')->{status} || unit_of('U3')->{status} eq 'todo', '대기 단위의 상태는 바꾸지 않음';
+
+    like prompt_text(), qr/: dev-flow reset <단위>/, '구현 단계 안내에 reset 사용법';
+    like $phase->rules(5), qr/`: dev-flow reset <단위>`/, 'rules에 reset 사용법';
+
+    seed(phase => 'plan', plan => sample_plan(0));
+    like bash_pre(': dev-flow reset U1')->{err}, qr/구현 단계 신호: [^.]*reset <단위>/, '모르는 신호 안내의 구현 단계 신호에 reset';
+}
+
 done_testing;
